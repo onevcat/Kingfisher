@@ -424,6 +424,39 @@ class ImageExtensionTests: XCTestCase {
     }
 
     #if os(macOS)
+    func testCostForNSImageCreatedFromCGImageWithSize() {
+        let width = 200
+        let height = 100
+        let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        let cgImage = ctx.makeImage()!
+        let expectedBytes = cgImage.width * cgImage.height * (cgImage.bitsPerPixel / 8)
+
+        // Case 1: size = .zero (common when wrapping CGImage in NSImage)
+        let imgZeroSize = NSImage(cgImage: cgImage, size: .zero)
+        XCTAssertEqual(imgZeroSize.kf.cost, expectedBytes)
+        XCTAssertEqual(imgZeroSize.cacheCost, expectedBytes)
+
+        // Case 2: size = CGSize(width, height)
+        let imgExactSize = NSImage(cgImage: cgImage, size: CGSize(width: width, height: height))
+        XCTAssertEqual(imgExactSize.kf.cost, expectedBytes)
+        XCTAssertEqual(imgExactSize.cacheCost, expectedBytes)
+
+        // Case 3: size scaled down (e.g. 50x25 point size)
+        let imgSmallSize = NSImage(cgImage: cgImage, size: CGSize(width: 50, height: 25))
+        XCTAssertEqual(imgSmallSize.kf.cost, expectedBytes)
+        XCTAssertEqual(imgSmallSize.cacheCost, expectedBytes)
+    }
+    #endif
+
+    #if os(macOS)
     func testSVGImageSize() {
         let svgString = """
         <?xml version="1.0" encoding="UTF-8"?>

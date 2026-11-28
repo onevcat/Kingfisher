@@ -146,12 +146,14 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
 
     // Bitmap memory cost with bytes.
     var cost: Int {
-        let pixels = Int(size.width * size.height * scale * scale)
-        guard let cgImage = cgImage else {
-            return pixels * 4
+        let bytesPerFrame: Int
+        if let cgImage = cgImage {
+            let bytesPerPixel = max(cgImage.bitsPerPixel / 8, 1)
+            bytesPerFrame = cgImage.width * cgImage.height * bytesPerPixel
+        } else {
+            let pixels = Int(size.width * size.height * scale * scale)
+            bytesPerFrame = pixels * 4
         }
-        let bytesPerPixel = cgImage.bitsPerPixel / 8
-        let bytesPerFrame = pixels * bytesPerPixel
 
         if let images {
             let uniqueFrameCount = Set(images.map { ObjectIdentifier($0) }).count
