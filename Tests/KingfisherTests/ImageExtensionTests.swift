@@ -424,6 +424,40 @@ class ImageExtensionTests: XCTestCase {
     }
 
     #if os(macOS)
+    // Issue 2651. https://github.com/onevcat/Kingfisher/issues/2651
+    func testCostForCGImageBackedNSImageUsesBackingCGImagePixels() throws {
+        let width = 64
+        let height = 48
+        let context = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let cgImage = try XCTUnwrap(context.makeImage())
+        let expectedCost = width * height * (cgImage.bitsPerPixel / 8)
+
+        let zeroSizeImage = NSImage(cgImage: cgImage, size: .zero)
+        XCTAssertEqual(zeroSizeImage.kf.cost, expectedCost)
+        XCTAssertEqual(zeroSizeImage.cacheCost, expectedCost)
+
+        let pixelSizeImage = NSImage(cgImage: cgImage, size: CGSize(width: width, height: height))
+        XCTAssertEqual(pixelSizeImage.kf.cost, expectedCost)
+        XCTAssertEqual(pixelSizeImage.cacheCost, expectedCost)
+
+        let scaledPointSizeImage = NSImage(cgImage: cgImage, size: CGSize(width: 10, height: 10))
+        XCTAssertEqual(scaledPointSizeImage.kf.cost, expectedCost)
+        XCTAssertEqual(scaledPointSizeImage.cacheCost, expectedCost)
+
+        let cache = ImageCache(name: "test-cgimage-cost-\(UUID().uuidString)")
+        defer { cache.clearMemoryCache() }
+        cache.store(zeroSizeImage, forKey: "cgimage-cost", toDisk: false)
+        XCTAssertEqual(cache.memoryStorage.totalCacheCost(), expectedCost)
+    }
+
     func testSVGImageSize() {
         let svgString = """
         <?xml version="1.0" encoding="UTF-8"?>
