@@ -174,7 +174,17 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
             let pixels = Int(size.width * size.height * scale * scale)
             return pixels * 4
         }
+        #if os(macOS)
+        // `cgImage` is the representation that fits the image size on the current screen. It is not always the
+        // largest one, but the image keeps all of them. Count at least the largest bitmap representation.
+        let largestBitmapPixels = base.representations
+            .compactMap { $0 as? NSBitmapImageRep }
+            .map { $0.pixelsWide * $0.pixelsHigh }
+            .max() ?? 0
+        let pixels = max(cgImage.width * cgImage.height, largestBitmapPixels)
+        #else
         let pixels = cgImage.width * cgImage.height
+        #endif
         let bytesPerPixel = cgImage.bitsPerPixel / 8
         let bytesPerFrame = pixels * bytesPerPixel
 
