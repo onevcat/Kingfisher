@@ -95,10 +95,11 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
     
     var size: CGSize {
         // Prefer to use pixel size of the image
-        let pixelSize = base.representations.reduce(.zero) { size, rep in
-            CGSize(
-                width: max(size.width, CGFloat(rep.pixelsWide)),
-                height: max(size.height, CGFloat(rep.pixelsHigh))
+        let pixelSize = base.representations.reduce(CGSize.zero) { size, rep in
+            let repSize = Self.pixelSize(of: rep)
+            return CGSize(
+                width: max(size.width, repSize.width),
+                height: max(size.height, repSize.height)
             )
         }
         // If the pixel size is zero (SVG or PDF, for example), use the size of the image.
@@ -108,6 +109,20 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
                 height: max(size.height, CGFloat(rep.size.height))
             )
         } : pixelSize
+    }
+
+    /// The pixel size of `rep`.
+    ///
+    /// The `NSCGImageSnapshotRep` that `NSImage(cgImage:size:)` creates reports its pixel size in screen backing
+    /// pixels (2x on Retina), and not in the pixels of its `CGImage`. Its `CGImage` is read without rendering. Other
+    /// representations can render to make a `CGImage`, which is expensive, so they keep their reported pixel size.
+    private static func pixelSize(of rep: NSImageRep) -> CGSize {
+        if rep.className == "NSCGImageSnapshotRep",
+           let cgImage = rep.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        {
+            return CGSize(width: cgImage.width, height: cgImage.height)
+        }
+        return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
     }
     #else
     var cgImage: CGImage? { return base.cgImage }
@@ -184,8 +199,8 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
 
     #if os(macOS)
     static func image(cgImage: CGImage, scale: CGFloat, refImage: KFCrossPlatformImage?) -> KFCrossPlatformImage {
-        // `NSImage(cgImage:size:)` reports its pixel size in screen backing pixels (2x on Retina), which makes
-        // `size` wrong for the following processors. A bitmap rep keeps the real pixel size of `cgImage`.
+        // The representation of `NSImage(cgImage:size:)` reports its pixel size in screen backing pixels (2x on
+        // Retina). A bitmap rep keeps the real pixel size of `cgImage` for all code that reads the representations.
         let rep = NSBitmapImageRep(cgImage: cgImage)
         let image = KFCrossPlatformImage(size: rep.size)
         image.addRepresentation(rep)
