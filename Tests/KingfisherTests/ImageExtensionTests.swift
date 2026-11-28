@@ -453,10 +453,53 @@ class ImageExtensionTests: XCTestCase {
         let imgSmallSize = NSImage(cgImage: cgImage, size: CGSize(width: 50, height: 25))
         XCTAssertEqual(imgSmallSize.kf.cost, expectedBytes)
         XCTAssertEqual(imgSmallSize.cacheCost, expectedBytes)
-    }
-    #endif
 
-    #if os(macOS)
+        // Case 4: size scaled up (e.g. 400x200 point size)
+        let imgLargeSize = NSImage(cgImage: cgImage, size: CGSize(width: 400, height: 200))
+        XCTAssertEqual(imgLargeSize.kf.cost, expectedBytes)
+        XCTAssertEqual(imgLargeSize.cacheCost, expectedBytes)
+    }
+
+    func testCostForMultiRepresentationImage() {
+        let rep1x = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 100,
+            pixelsHigh: 50,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 100 * 4,
+            bitsPerPixel: 32
+        )!
+        rep1x.size = CGSize(width: 100, height: 50)
+
+        let rep2x = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 200,
+            pixelsHigh: 100,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 200 * 4,
+            bitsPerPixel: 32
+        )!
+        rep2x.size = CGSize(width: 100, height: 50)
+
+        let image = NSImage(size: CGSize(width: 100, height: 50))
+        image.addRepresentation(rep1x)
+        image.addRepresentation(rep2x)
+
+        XCTAssertEqual(image.representations.count, 2)
+        let largestRepCost = 200 * 100 * 4
+        XCTAssertGreaterThanOrEqual(image.kf.cost, largestRepCost)
+        XCTAssertEqual(image.kf.cost, largestRepCost)
+        XCTAssertEqual(image.cacheCost, largestRepCost)
+    }
+
     func testSVGImageSize() {
         let svgString = """
         <?xml version="1.0" encoding="UTF-8"?>
