@@ -458,6 +458,33 @@ class ImageExtensionTests: XCTestCase {
         XCTAssertEqual(cache.memoryStorage.totalCacheCost(), expectedCost)
     }
 
+    // `NSImage(cgImage:size:)` reports its pixel size in screen backing pixels, and not in the pixels of `cgImage`.
+    func testSizeForCGImageBackedNSImageUsesBackingCGImagePixels() throws {
+        let cgImage = try XCTUnwrap(KFCrossPlatformImage.quadrants(blockSize: 16).kf.cgImage)
+        let pixelSize = CGSize(width: cgImage.width, height: cgImage.height)
+
+        XCTAssertEqual(NSImage(cgImage: cgImage, size: .zero).kf.size, pixelSize)
+        XCTAssertEqual(NSImage(cgImage: cgImage, size: pixelSize).kf.size, pixelSize)
+        XCTAssertEqual(NSImage(cgImage: cgImage, size: CGSize(width: 10, height: 10)).kf.size, pixelSize)
+    }
+
+    func testImageOperationsForCGImageBackedNSImageMatchBitmapImage() throws {
+        let bitmapImage = KFCrossPlatformImage.quadrants(blockSize: 16)
+        let cgImage = try XCTUnwrap(bitmapImage.kf.cgImage)
+        let cgImageBacked = NSImage(cgImage: cgImage, size: CGSize(width: 10, height: 10))
+
+        let operations: [(String, (KFCrossPlatformImage) -> KFCrossPlatformImage)] = [
+            ("crop", { $0.kf.crop(to: CGSize(width: 16, height: 16), anchorOn: CGPoint(x: 0.5, y: 0.5)) }),
+            ("blur", { $0.kf.blurred(withRadius: 2) }),
+            ("resize", { $0.kf.resize(to: CGSize(width: 16, height: 16)) }),
+        ]
+        for (name, operation) in operations {
+            let expected = try XCTUnwrap(operation(bitmapImage).pixelRows(), name)
+            let result = try XCTUnwrap(operation(cgImageBacked).pixelRows(), name)
+            XCTAssertEqual(result, expected, name)
+        }
+    }
+
     func testSVGImageSize() {
         let svgString = """
         <?xml version="1.0" encoding="UTF-8"?>
