@@ -316,6 +316,44 @@ class DataReceivingSideEffectTests: XCTestCase {
         waitForExpectations(timeout: 3, handler: nil)
     }
 
+    func testProgressiveImageIsNotSetAfterRetrievingCompletes() {
+        let data = progressiveJPEGData()
+        let url = testURLs[0]
+        stub(url, data: data)
+
+        // Holds the partial image until the retrieving completes, so that the progressive update always arrives late.
+        let processor = PartialDataHoldingProcessor(fullDataCount: data.count)
+        let progressive = ImageProgressive(isBlur: false, isFastestScan: true, scanInterval: 0)
+        let options = KingfisherParsedOptionsInfo([
+            .progressiveJPEG(progressive),
+            .processor(processor),
+            .processingQueue(.dispatch(DispatchQueue(label: #function, attributes: .concurrent)))
+        ])
+
+        let completed = LockIsolated(false)
+        let lateUpdate = expectation(description: "progressive image set after completion")
+        lateUpdate.isInverted = true
+        let exp = expectation(description: #function)
+
+        manager.retrieveImage(
+            with: .network(url),
+            options: options,
+            progressiveImageSetter: { _ in
+                if completed.value { lateUpdate.fulfill() }
+            },
+            completionHandler: { result in
+                XCTAssertNotNil(try? result.get())
+                completed.setValue(true)
+                processor.releasePartialData()
+                exp.fulfill()
+            }
+        )
+        wait(for: [exp], timeout: 3)
+        // Nothing reports that a dropped update is done, so give the released partial image a short window to reach
+        // the setter.
+        wait(for: [lateUpdate], timeout: 0.5)
+    }
+
     private func progressiveJPEGData() -> Data {
         let data = NSMutableData()
         let destination = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil)!
@@ -333,5 +371,28 @@ class DataReceivingStub: DataReceivingSideEffect, @unchecked Sendable {
     var onShouldApply: () -> Bool = { return true }
     func onDataReceived(_ session: URLSession, task: SessionDataTask, data: Data) {
         self.called.setValue(true)
+    }
+}
+
+/// Passes images through, but holds data shorter than the full image until `releasePartialData()` is called.
+final class PartialDataHoldingProcessor: ImageProcessor, @unchecked Sendable {
+    let identifier = "com.onevcat.KingfisherTests.PartialDataHoldingProcessor"
+    private let fullDataCount: Int
+    private let partialDataGate = DispatchGroup()
+
+    init(fullDataCount: Int) {
+        self.fullDataCount = fullDataCount
+        partialDataGate.enter()
+    }
+
+    func releasePartialData() {
+        partialDataGate.leave()
+    }
+
+    func process(item: ImageProcessItem, options: KingfisherParsedOptionsInfo) -> KFCrossPlatformImage? {
+        if case .data(let data) = item, data.count < fullDataCount {
+            _ = partialDataGate.wait(timeout: .now() + 3)
+        }
+        return DefaultImageProcessor.default.process(item: item, options: options)
     }
 }
