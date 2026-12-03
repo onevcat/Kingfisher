@@ -150,7 +150,9 @@ final class ImageProgressiveProvider: DataReceivingSideEffect, @unchecked Sendab
     }
     
     func update(data: Data, with callbacks: [SessionDataTask.TaskCallback]) {
-        guard !data.isEmpty else { return }
+        // Without callbacks, decoding never reports back and the queue would wait for this update forever. This happens
+        // when the download task has already completed and removed its callbacks.
+        guard !data.isEmpty, !callbacks.isEmpty else { return }
         queue.add(minimum: progressive.scanInterval) { completion in
 
             @Sendable func decode(_ data: Data, then next: @escaping @Sendable () -> Void) {

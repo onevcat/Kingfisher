@@ -316,6 +316,26 @@ class DataReceivingSideEffectTests: XCTestCase {
         waitForExpectations(timeout: 3, handler: nil)
     }
 
+    func testProgressiveJPEGKeepsUpdatingAfterUpdateWithoutCallbacks() {
+        let data = progressiveJPEGData()
+
+        for isFastestScan in [true, false] {
+            let progressive = ImageProgressive(isBlur: false, isFastestScan: isFastestScan, scanInterval: 0)
+            let options = KingfisherParsedOptionsInfo([.progressiveJPEG(progressive)])
+            let callbacks = [SessionDataTask.TaskCallback(onCompleted: nil, options: options)]
+
+            let exp = expectation(description: "\(#function) isFastestScan: \(isFastestScan)")
+            exp.assertForOverFulfill = false
+            let provider = ImageProgressiveProvider(options: options) { _ in exp.fulfill() }!
+
+            // The download task removes its callbacks when it completes, so an update can come with none. Nothing is
+            // decoded for it, but the update after it must still be decoded.
+            provider.update(data: data, with: [])
+            provider.update(data: data, with: callbacks)
+            wait(for: [exp], timeout: 3)
+        }
+    }
+
     private func progressiveJPEGData() -> Data {
         let data = NSMutableData()
         let destination = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil)!
