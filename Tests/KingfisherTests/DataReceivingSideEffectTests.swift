@@ -327,7 +327,11 @@ class DataReceivingSideEffectTests: XCTestCase {
         let options = KingfisherParsedOptionsInfo([
             .progressiveJPEG(progressive),
             .processor(processor),
-            .processingQueue(.dispatch(DispatchQueue(label: #function, attributes: .concurrent)))
+            .processingQueue(.dispatch(DispatchQueue(label: #function, attributes: .concurrent))),
+            // This handler runs after the progressive provider has queued its update on the main queue. Waiting for the
+            // main queue here keeps the download from completing and removing its callbacks before that update reads
+            // them, so the partial image is always decoded.
+            .onDataReceived { _, _ in DispatchQueue.main.sync {} }
         ])
 
         let completed = LockIsolated(false)
@@ -352,6 +356,7 @@ class DataReceivingSideEffectTests: XCTestCase {
         // Nothing reports that a dropped update is done, so give the released partial image a short window to reach
         // the setter.
         wait(for: [lateUpdate], timeout: 0.5)
+        XCTAssertTrue(processor.heldPartialData, "The partial image was never decoded, so nothing was tested.")
     }
 
     private func progressiveJPEGData() -> Data {
@@ -379,6 +384,9 @@ final class PartialDataHoldingProcessor: ImageProcessor, @unchecked Sendable {
     let identifier = "com.onevcat.KingfisherTests.PartialDataHoldingProcessor"
     private let fullDataCount: Int
     private let partialDataGate = DispatchGroup()
+    private let _heldPartialData = LockIsolated(false)
+
+    var heldPartialData: Bool { _heldPartialData.value }
 
     init(fullDataCount: Int) {
         self.fullDataCount = fullDataCount
@@ -391,6 +399,7 @@ final class PartialDataHoldingProcessor: ImageProcessor, @unchecked Sendable {
 
     func process(item: ImageProcessItem, options: KingfisherParsedOptionsInfo) -> KFCrossPlatformImage? {
         if case .data(let data) = item, data.count < fullDataCount {
+            _heldPartialData.setValue(true)
             _ = partialDataGate.wait(timeout: .now() + 3)
         }
         return DefaultImageProcessor.default.process(item: item, options: options)
