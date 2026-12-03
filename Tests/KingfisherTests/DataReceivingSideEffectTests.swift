@@ -25,6 +25,7 @@
 //  THE SOFTWARE.
 
 import XCTest
+import ImageIO
 @testable import Kingfisher
 
 class DataReceivingSideEffectTests: XCTestCase {
@@ -294,6 +295,36 @@ class DataReceivingSideEffectTests: XCTestCase {
             exp.fulfill()
         }
         waitForExpectations(timeout: 3, handler: nil)
+    }
+
+    func testProgressiveJPEGKeepsUpdatingWhenNotFastestScan() throws {
+        let data = progressiveJPEGData()
+        let firstScan = try XCTUnwrap(data.range(of: Data(ImageFormat.JPEGMarker.SOS.bytes))).lowerBound
+
+        let progressive = ImageProgressive(isBlur: false, isFastestScan: false, scanInterval: 0)
+        let options = KingfisherParsedOptionsInfo([.progressiveJPEG(progressive)])
+        let callbacks = [SessionDataTask.TaskCallback(onCompleted: nil, options: options)]
+
+        let exp = expectation(description: #function)
+        exp.assertForOverFulfill = false
+        let provider = ImageProgressiveProvider(options: options) { _ in exp.fulfill() }!
+
+        // The first update holds no complete scan, so there is nothing to show yet. The update after it must still
+        // be decoded.
+        provider.update(data: data.prefix(firstScan + 2), with: callbacks)
+        provider.update(data: data, with: callbacks)
+        waitForExpectations(timeout: 3, handler: nil)
+    }
+
+    private func progressiveJPEGData() -> Data {
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil)!
+        let properties = [
+            kCGImagePropertyJFIFDictionary: [kCGImagePropertyJFIFIsProgressive: true]
+        ] as CFDictionary
+        CGImageDestinationAddImage(destination, testImage.kf.cgImage!, properties)
+        CGImageDestinationFinalize(destination)
+        return data as Data
     }
 }
 
