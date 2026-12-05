@@ -458,6 +458,55 @@ class ImageExtensionTests: XCTestCase {
         XCTAssertEqual(cache.memoryStorage.totalCacheCost(), expectedCost)
     }
 
+    // `cgImage` gives the representation that fits the image size on the screen. With a 1x, a 2x and a 4x
+    // representation, it is never the largest one, on a 1x or a 2x screen.
+    func testCostForMultiRepresentationImageUsesLargestBitmap() throws {
+        let image = NSImage(size: CGSize(width: 16, height: 16))
+        for pixels in [16, 32, 64] {
+            let rep = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: pixels,
+                pixelsHigh: pixels,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: pixels * 4,
+                bitsPerPixel: 32
+            ))
+            rep.size = CGSize(width: 16, height: 16)
+            image.addRepresentation(rep)
+        }
+        let expectedCost = 64 * 64 * 4
+
+        XCTAssertEqual(image.kf.cost, expectedCost)
+        XCTAssertEqual(image.cacheCost, expectedCost)
+    }
+
+    func testCostForDecodedMultiPageTIFFUsesLargestPage() throws {
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.tiff" as CFString, 3, nil))
+        for pixels in [16, 32, 256] {
+            let context = try XCTUnwrap(CGContext(
+                data: nil,
+                width: pixels,
+                height: pixels,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+        }
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+
+        let image = try XCTUnwrap(KingfisherWrapper.image(data: data as Data, options: ImageCreatingOptions()))
+        XCTAssertEqual(image.representations.count, 3)
+        let bytesPerPixel = try XCTUnwrap(image.kf.cgImage).bitsPerPixel / 8
+        XCTAssertEqual(image.kf.cost, 256 * 256 * bytesPerPixel)
+    }
+
     // `NSImage(cgImage:size:)` reports its pixel size in screen backing pixels, and not in the pixels of `cgImage`.
     func testSizeForCGImageBackedNSImageUsesBackingCGImagePixels() throws {
         let cgImage = try XCTUnwrap(KFCrossPlatformImage.quadrants(blockSize: 16).kf.cgImage)
