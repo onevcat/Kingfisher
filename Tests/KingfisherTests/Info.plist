@@ -15,11 +15,11 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>8.17.0</string>
+	<string>8.17.1</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleVersion</key>
-	<string>3659</string>
+	<string>3670</string>
 	<key>NSPrincipalClass</key>
 	<string>KingfisherTests.KingfisherTestObserver</string>
 </dict>

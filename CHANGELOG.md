@@ -2,6 +2,16 @@
 
 -----
 
+## [8.17.1 - Full Picture](https://github.com/onevcat/Kingfisher/releases/tag/8.17.1) (2026-12-05)
+
+#### Fix
+* Count the largest bitmap representation in the memory cost of an image on macOS, so the cost of an image with more than one representation (such as TIFF or ICNS data, or an image with several scales) is correct again. This fixes a regression in 8.17.0. [#2655](https://github.com/onevcat/Kingfisher/pull/2655) @onevcat
+* Keep decoding the next scans of a progressive JPEG when `isFastestScan` is `false`. Before, the progressive updates stopped after the first scans in most real downloads. [#2658](https://github.com/onevcat/Kingfisher/pull/2658) @nu11waredev
+* Skip a progressive update that has no callbacks, so it no longer blocks all the later progressive updates of the image. [#2660](https://github.com/onevcat/Kingfisher/pull/2660) @onevtail
+* Do not set a progressive image after the image retrieving completes, so a late partial image no longer replaces the final image. [#2659](https://github.com/onevcat/Kingfisher/pull/2659) @onevtail
+
+---
+
 ## [8.17.0 - Bright Side](https://github.com/onevcat/Kingfisher/releases/tag/8.17.0) (2026-11-28)
 
 #### Add
