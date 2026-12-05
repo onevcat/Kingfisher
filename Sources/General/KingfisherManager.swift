@@ -311,9 +311,20 @@ public class KingfisherManager: @unchecked Sendable {
         var options = options
         let retryStrategy = options.retryStrategy
 
+        // A progressive update decoded from earlier data can still be in flight when the retrieving finishes. The gate
+        // closes before the completion handler is called, so such an update is dropped instead of replacing the final
+        // image. This keeps the final image as long as it is set on the queue that runs the progressive setter (the
+        // main queue). An update that has already passed the check can still finish after the gate closes.
+        let progressiveGate = ProgressiveImageSetterGate()
+        let completionHandler: (@Sendable (Result<RetrieveImageResult, KingfisherError>) -> Void)?
+            = options.progressiveJPEG == nil ? completionHandler : { @Sendable result in
+                progressiveGate.close()
+                completionHandler?(result)
+            }
+
         let progressiveJPEG = options.progressiveJPEG
         if let provider = ImageProgressiveProvider(options: options, refresh: { image in
-            guard let setter = progressiveImageSetter else {
+            guard progressiveGate.isOpen, let setter = progressiveImageSetter else {
                 return
             }
             guard let strategy = progressiveJPEG?.onImageUpdated(image) else {
@@ -1807,6 +1818,23 @@ private final class DownloadTaskCreatedReporter: @unchecked Sendable {
         if shouldReport {
             block(task)
         }
+    }
+}
+
+private final class ProgressiveImageSetterGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _isOpen = true
+
+    var isOpen: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _isOpen
+    }
+
+    func close() {
+        lock.lock()
+        _isOpen = false
+        lock.unlock()
     }
 }
 
