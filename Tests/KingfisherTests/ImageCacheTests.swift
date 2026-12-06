@@ -1073,7 +1073,7 @@ public final class LockIsolated<Value>: @unchecked Sendable {
   /// }
   /// ```
   ///
-  /// - Parameter operation: An operation to be performed on the the underlying value with a lock.
+  /// - Parameter operation: An operation to be performed on the underlying value with a lock.
   /// - Returns: The result of the operation.
   public func withValue<T: Sendable>(
     _ operation: @Sendable (inout Value) throws -> T
