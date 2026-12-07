@@ -87,6 +87,8 @@ open class SessionDelegate: NSObject, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
+        // The registration check must run under the lock that `removeIfUnused` takes. Outside it, a callback added
+        // while `removeIfUnused` unregisters the task is not called.
         guard let url = task.originalURL, tasks[url] === task else { return nil }
         guard let token = task.addCallback(callback) else { return nil }
         return DownloadTask(sessionTask: task, cancelToken: token)
