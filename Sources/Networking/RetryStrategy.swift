@@ -36,8 +36,15 @@ public class RetryContext: @unchecked Sendable {
     /// The source from which the target image should be retrieved.
     public let source: Source
 
-    /// The source from which the target image should be retrieved.
-    public let error: KingfisherError
+    private var _error: KingfisherError
+
+    /// The error that caused the current retry.
+    ///
+    /// The instance is shared between retry attempts, so this value is updated to the latest error before each retry.
+    public final internal(set) var error: KingfisherError {
+        get { propertyQueue.sync { _error } }
+        set { propertyQueue.sync { _error = newValue } }
+    }
 
     private var _retriedCount: Int
 
@@ -63,7 +70,7 @@ public class RetryContext: @unchecked Sendable {
 
     init(source: Source, error: KingfisherError) {
         self.source = source
-        self.error = error
+        _error = error
         _retriedCount = 0
     }
 
@@ -71,6 +78,12 @@ public class RetryContext: @unchecked Sendable {
     func increaseRetryCount() -> RetryContext {
         retriedCount += 1
         return self
+    }
+
+    @discardableResult
+    func increaseRetryCount(with error: KingfisherError) -> RetryContext {
+        self.error = error
+        return increaseRetryCount()
     }
 }
 
