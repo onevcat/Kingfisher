@@ -187,6 +187,42 @@ class RetryStrategyTests: XCTestCase {
         waitForExpectations(timeout: 10, handler: nil)
     }
 
+    func testImagePrefetcherRetryContextHasLatestError() {
+        let exp = expectation(description: #function)
+
+        let brokenURL = URL(string: "https://kingfisher.test/retry-prefetcher-latest-error")!
+        stub(brokenURL, errorCode: 404)
+
+        let retry = RecordingRetryStrategy { context, retryHandler in
+            if context.retriedCount == 0 {
+                // Empty data makes the next attempt fail in processing instead of in the request.
+                stub(brokenURL, data: Data())
+                retryHandler(.retry(userInfo: nil))
+            } else {
+                retryHandler(.stop)
+            }
+        }
+
+        let prefetcher = ImagePrefetcher(
+            urls: [brokenURL],
+            options: [.retryStrategy(retry)],
+            completionHandler: { skippedResources, failedResources, completedResources in
+                let errors = retry.errors
+                XCTAssertEqual(errors.count, 2)
+                if case .responseError(reason: .URLSessionError) = errors[0] {} else {
+                    XCTFail("The first retry should see the request error, got: \(errors[0])")
+                }
+                if case .processorError(reason: .processingFailed) = errors[1] {} else {
+                    XCTFail("The second retry should see the processing error, got: \(errors[1])")
+                }
+                XCTAssertEqual(failedResources.count, 1)
+                exp.fulfill()
+            }
+        )
+        prefetcher.start()
+        waitForExpectations(timeout: 10, handler: nil)
+    }
+
     func testImagePrefetcherRetryStrategyStopDoesNotRetry() {
         let exp = expectation(description: #function)
 
