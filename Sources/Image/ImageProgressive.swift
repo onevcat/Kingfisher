@@ -285,11 +285,7 @@ private final class ImageProgressiveDecoder: @unchecked Sendable {
         }
         
         @Sendable func processing(_ data: Data) {
-            let processor = ImageDataProcessor(
-                data: data,
-                callbacks: callbacks,
-                processingQueue: processingQueue
-            )
+            let processor = ImageDataProcessor(data: data, callbacks: callbacks)
             processor.onImageProcessed.delegate(on: self) { (self, result) in
                 guard let image = try? result.0.get() else {
                     CallbackQueue.mainCurrentOrAsync.execute { completion(nil) }
@@ -298,7 +294,7 @@ private final class ImageProgressiveDecoder: @unchecked Sendable {
                 
                 CallbackQueue.mainCurrentOrAsync.execute { completion(image) }
             }
-            processor.process()
+            processor.process(on: processingQueue)
         }
         
         // Blur partial images.

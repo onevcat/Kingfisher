@@ -306,6 +306,9 @@ public enum KingfisherOptionsInfoItem: Sendable {
     /// By default, Kingfisher uses an internal pre-defined serial queue to process images. Use this option to modify
     /// this behavior.
     ///
+    /// When requests share a download, each request keeps its processing queue for the downloaded image.
+    /// Kingfisher can reuse a processed result for requests using the same processor and queue.
+    ///
     /// For instance, you can specify ``CallbackQueue/mainCurrentOrAsync`` to process the image on the main queue,
     /// preventing potential flickering (but with the risk of blocking the UI, especially if the processor is
     /// time-consuming).

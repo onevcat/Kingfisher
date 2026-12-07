@@ -29,29 +29,57 @@ import Foundation
 private let sharedProcessingQueue: CallbackQueue =
     .dispatch(DispatchQueue(label: "com.onevcat.Kingfisher.ImageDownloader.Process"))
 
-// Handles image processing work on an own process queue.
-final class ImageDataProcessor: Sendable {
-    let data: Data
-    let callbacks: [SessionDataTask.TaskCallback]
-    let queue: CallbackQueue
+// A queue's underlying dispatch queue does not capture its scheduling behavior. In particular,
+// distinct operation queues can share an underlying queue or have none at all.
+private enum ProcessingQueueKey: Hashable {
+    case mainAsync, mainCurrentOrAsync, untouch
+    case dispatch(ObjectIdentifier)
+    case operationQueue(ObjectIdentifier)
 
-    // Note: We have an optimization choice there, to reduce queue dispatch by checking callback
-    // queue settings in each option...
+    init(_ queue: CallbackQueue) {
+        switch queue {
+        case .mainAsync: self = .mainAsync
+        case .mainCurrentOrAsync: self = .mainCurrentOrAsync
+        case .untouch: self = .untouch
+        case .dispatch(let queue): self = .dispatch(ObjectIdentifier(queue))
+        case .operationQueue(let queue): self = .operationQueue(ObjectIdentifier(queue))
+        }
+    }
+}
+
+final class ImageDataProcessor: Sendable {
+    private let data: Data
+    private let callbacks: [SessionDataTask.TaskCallback]
+
     let onImageProcessed = Delegate<(Result<KFCrossPlatformImage, KingfisherError>, SessionDataTask.TaskCallback), Void>()
 
-    init(data: Data, callbacks: [SessionDataTask.TaskCallback], processingQueue: CallbackQueue?) {
+    init(data: Data, callbacks: [SessionDataTask.TaskCallback]) {
         self.data = data
         self.callbacks = callbacks
-        self.queue = processingQueue ?? sharedProcessingQueue
     }
 
     func process() {
-        queue.execute {
-            self.doProcess()
+        if callbacks.count == 1 {
+            process(on: callbacks[0].options.processingQueue ?? sharedProcessingQueue)
+            return
+        }
+
+        // Share decoded images only among requests that agree on where processing should run.
+        let groups = Dictionary(grouping: callbacks) {
+            ProcessingQueueKey($0.options.processingQueue ?? sharedProcessingQueue)
+        }
+        for group in groups.values {
+            let queue = group[0].options.processingQueue ?? sharedProcessingQueue
+            queue.execute { self.doProcess(group) }
         }
     }
 
-    private func doProcess() {
+    // Progressive decoding schedules each scan on the decoder's queue.
+    func process(on queue: CallbackQueue) {
+        queue.execute { self.doProcess(self.callbacks) }
+    }
+
+    private func doProcess(_ callbacks: [SessionDataTask.TaskCallback]) {
         var processedImages = [String: KFCrossPlatformImage]()
         for callback in callbacks {
             let processor = callback.options.processor

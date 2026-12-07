@@ -553,7 +553,6 @@ open class ImageDownloader: @unchecked Sendable {
 
         // Capturing `context` keeps its options alive, and their request modifier can retain this task.
         let url = context.url
-        let processingQueue = context.options.processingQueue
         sessionTask.onTaskDone.delegate(on: self) { [weak sessionTask] (self, done) in
             // Underlying downloading finishes.
             // result: Result<(Data, URLResponse?)>, callbacks: [TaskCallback]
@@ -567,9 +566,7 @@ open class ImageDownloader: @unchecked Sendable {
             case .success(let (data, response)):
                 // The session task can be released before processing finishes, so read its metrics now.
                 let metrics = sessionTask?.metrics
-                let processor = ImageDataProcessor(
-                    data: data, callbacks: callbacks, processingQueue: processingQueue
-                )
+                let processor = ImageDataProcessor(data: data, callbacks: callbacks)
                 processor.onImageProcessed.delegate(on: self) { (self, done) in
                     // `onImageProcessed` will be called for `callbacks.count` times, with each
                     // `SessionDataTask.TaskCallback` as the input parameter.
