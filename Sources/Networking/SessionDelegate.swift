@@ -71,11 +71,8 @@ open class SessionDelegate: NSObject, @unchecked Sendable {
             let error = KingfisherError.requestError(reason: .taskCancelled(task: task, token: token))
             task.onTaskDone.call((.failure(error), [callback]))
             // No other callbacks waiting, we can clear the task now.
-            if !task.containsCallbacks {
-                let dataTask = task.task
-
-                self.cancelTask(dataTask)
-                self.remove(task)
+            if self.removeIfUnused(task) {
+                task.task.cancel()
             }
         }
         let token = task.addCallback(callback)!
@@ -83,18 +80,29 @@ open class SessionDelegate: NSObject, @unchecked Sendable {
         return DownloadTask(sessionTask: task, cancelToken: token)
     }
 
-    private func cancelTask(_ dataTask: URLSessionDataTask) {
-        lock.lock()
-        defer { lock.unlock() }
-        dataTask.cancel()
-    }
-
     func append(
         _ task: SessionDataTask,
         callback: SessionDataTask.TaskCallback) -> DownloadTask?
     {
+        lock.lock()
+        defer { lock.unlock() }
+
+        // The registration check must run under the lock that `removeIfUnused` takes. Outside it, a callback added
+        // while `removeIfUnused` unregisters the task is not called.
+        guard let url = task.originalURL, tasks[url] === task else { return nil }
         guard let token = task.addCallback(callback) else { return nil }
         return DownloadTask(sessionTask: task, cancelToken: token)
+    }
+
+    private func removeIfUnused(_ task: SessionDataTask) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard !task.containsCallbacks else { return false }
+        if let url = task.originalURL, tasks[url] === task {
+            tasks[url] = nil
+        }
+        return true
     }
 
     private func remove(_ task: SessionDataTask) {

@@ -697,6 +697,35 @@ class ImageDownloaderTests: XCTestCase {
         waitForExpectations(timeout: 3, handler: nil)
     }
     
+    // https://github.com/onevcat/Kingfisher/issues/2662
+    func testAppendToTaskRemovedByCancellingFails() throws {
+        let url = testURLs[0]
+        _ = heldStub(url, data: testImageData)
+
+        let downloadTask = downloader.downloadImage(with: url) { _ in }
+        let sessionTask = try XCTUnwrap(downloader.sessionDelegate.task(for: url))
+        downloadTask.cancel()
+
+        let callback = SessionDataTask.TaskCallback(onCompleted: nil, options: KingfisherParsedOptionsInfo(nil))
+        XCTAssertNil(downloader.sessionDelegate.append(sessionTask, callback: callback))
+    }
+
+    // https://github.com/onevcat/Kingfisher/issues/2662
+    func testDownloadJoiningWhileLastCallbackIsCancelledCompletes() {
+        let urls = (0..<1000).map { URL(string: "https://example.com/join-while-cancelling-\($0).png")! }
+        let stubs = urls.map { heldStub($0, data: testImageData) }
+        let exp = expectation(description: #function)
+        exp.expectedFulfillmentCount = urls.count
+
+        DispatchQueue.concurrentPerform(iterations: urls.count) { index in
+            let first = downloader.downloadImage(with: urls[index]) { _ in }
+            DispatchQueue.global().async { first.cancel() }
+            downloader.downloadImage(with: urls[index]) { _ in exp.fulfill() }
+        }
+        stubs.forEach { $0.release() }
+        wait(for: [exp], timeout: 15)
+    }
+
     func testDownloadTaskNilWithNilURL() {
         let modifier = URLModifier(url: nil)
         let downloadTask = downloader.downloadImage(with: URL(string: "url")!, options: [.requestModifier(modifier)])
