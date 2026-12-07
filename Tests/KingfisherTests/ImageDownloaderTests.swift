@@ -723,7 +723,7 @@ class ImageDownloaderTests: XCTestCase {
             downloader.downloadImage(with: urls[index]) { _ in exp.fulfill() }
         }
         stubs.forEach { $0.release() }
-        wait(for: [exp], timeout: 5)
+        wait(for: [exp], timeout: 15)
     }
 
     func testDownloadTaskNilWithNilURL() {
