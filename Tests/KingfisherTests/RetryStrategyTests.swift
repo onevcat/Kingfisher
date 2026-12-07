@@ -92,6 +92,74 @@ class RetryStrategyTests: XCTestCase {
         waitForExpectations(timeout: 10, handler: nil)
     }
 
+    func testKingfisherManagerRetryContextHasLatestError() {
+        let exp = expectation(description: #function)
+
+        let brokenURL = URL(string: "https://kingfisher.test/retry-latest-error")!
+        stub(brokenURL, errorCode: 404)
+
+        let retry = RecordingRetryStrategy { context, retryHandler in
+            if context.retriedCount == 0 {
+                // Empty data makes the next attempt fail in processing instead of in the request.
+                stub(brokenURL, data: Data())
+                retryHandler(.retry(userInfo: nil))
+            } else {
+                retryHandler(.stop)
+            }
+        }
+
+        manager.retrieveImage(with: .network(brokenURL), options: [.retryStrategy(retry)]) { result in
+            let errors = retry.errors
+            XCTAssertEqual(errors.count, 2)
+            if case .responseError(reason: .URLSessionError) = errors[0] {} else {
+                XCTFail("The first retry should see the request error, got: \(errors[0])")
+            }
+            if case .processorError(reason: .processingFailed) = errors[1] {} else {
+                XCTFail("The second retry should see the processing error, got: \(errors[1])")
+            }
+            exp.fulfill()
+        }
+        waitForExpectations(timeout: 10, handler: nil)
+    }
+
+    func testKingfisherManagerStopsRetryingWhenRetriedTaskCancelled() {
+        let exp = expectation(description: #function)
+
+        let brokenURL = URL(string: "https://kingfisher.test/retry-cancel")!
+        stub(brokenURL, errorCode: 404)
+        let retriedStub = LockIsolated<NetworkStub?>(nil)
+
+        let delayRetry = DelayRetryStrategy(maxRetryCount: 3, retryInterval: .seconds(0))
+        let retry = RecordingRetryStrategy { context, retryHandler in
+            if context.retriedCount == 0 {
+                // Hold the retried request so it can be cancelled while it is in flight.
+                retriedStub.setValue(heldStub(brokenURL, data: testImageData))
+            }
+            delayRetry.retry(context: context, retryHandler: retryHandler)
+        }
+
+        let currentTask = LockIsolated<DownloadTask?>(nil)
+        let task = manager.retrieveImage(
+            with: .network(brokenURL),
+            options: [.retryStrategy(retry)],
+            downloadTaskUpdated: { currentTask.setValue($0) },
+            completionHandler: { result in
+                XCTAssertTrue(result.error?.isTaskCancelled ?? false, "Expected a cancellation, got: \(result)")
+                exp.fulfill()
+            }
+        )
+        currentTask.setValue(task)
+
+        poll(until: { retriedStub.value?.requestCount == 1 }) {
+            currentTask.value?.cancel()
+        }
+        waitForExpectations(timeout: 3, handler: nil)
+
+        XCTAssertEqual(retry.errors.count, 2)
+        XCTAssertTrue(retry.errors.last?.isTaskCancelled ?? false)
+        XCTAssertEqual(retriedStub.value?.requestCount, 1)
+    }
+
     func testImagePrefetcherCanRetry() {
         let exp = expectation(description: #function)
 
@@ -490,6 +558,27 @@ final class ImmediateStopRetryStrategy: RetryStrategy, @unchecked Sendable {
     func retry(context: RetryContext, retryHandler: @escaping (RetryDecision) -> Void) {
         count += 1
         retryHandler(.stop)
+    }
+}
+
+final class RecordingRetryStrategy: RetryStrategy, @unchecked Sendable {
+
+    let queue = DispatchQueue(label: "com.onevcat.KingfisherTests.RecordingRetryStrategy")
+    var _errors: [KingfisherError] = []
+    var errors: [KingfisherError] {
+        get { queue.sync { _errors } }
+        set { queue.sync { _errors = newValue } }
+    }
+
+    let decide: (RetryContext, @escaping @Sendable (RetryDecision) -> Void) -> Void
+
+    init(decide: @escaping (RetryContext, @escaping @Sendable (RetryDecision) -> Void) -> Void) {
+        self.decide = decide
+    }
+
+    func retry(context: RetryContext, retryHandler: @escaping @Sendable (RetryDecision) -> Void) {
+        errors.append(context.error)
+        decide(context, retryHandler)
     }
 }
 

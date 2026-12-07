@@ -422,7 +422,7 @@ public class KingfisherManager: @unchecked Sendable {
                     return
                 }
                 if let retryStrategy = retryStrategy {
-                    let context = retryContext?.increaseRetryCount() ?? RetryContext(source: source, error: error)
+                    let context = retryContext?.increaseRetryCount(with: error) ?? RetryContext(source: source, error: error)
                     retryStrategy.retry(context: context) { decision in
                         switch decision {
                         case .retry(let userInfo):
