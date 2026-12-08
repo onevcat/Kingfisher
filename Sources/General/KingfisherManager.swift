@@ -427,7 +427,7 @@ public class KingfisherManager: @unchecked Sendable {
                         switch decision {
                         case .retry(let userInfo):
                             context.userInfo = userInfo
-                            startNewRetrieveTask(with: source, retryContext: context, downloadTaskUpdated: downloadTaskUpdated)
+                            startNewRetrieveTask(with: currentSource, retryContext: context, downloadTaskUpdated: downloadTaskUpdated)
                         case .stop:
                             failCurrentSource(currentSource, retryContext: context, with: error)
                         }

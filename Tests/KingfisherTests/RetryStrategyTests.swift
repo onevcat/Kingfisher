@@ -160,6 +160,35 @@ class RetryStrategyTests: XCTestCase {
         XCTAssertEqual(retriedStub.value?.requestCount, 1)
     }
 
+    func testKingfisherManagerRetriesAlternativeSource() {
+        let exp = expectation(description: #function)
+
+        // Empty data fails in processing, which the strategy does not retry.
+        let originalURL = URL(string: "https://kingfisher.test/retry-alternative-original")!
+        let originalStub = stub(originalURL, data: Data())
+        let alternativeURL = URL(string: "https://kingfisher.test/retry-alternative-source")!
+        let alternativeStub = stub(alternativeURL, data: Data(), statusCode: 404)
+
+        let retry = DelayRetryStrategy(maxRetryCount: 3, retryInterval: .seconds(0))
+        manager.retrieveImage(
+            with: .network(originalURL),
+            options: [.retryStrategy(retry), .alternativeSources([.network(alternativeURL)])]
+        ) { result in
+            defer { exp.fulfill() }
+            XCTAssertEqual(originalStub.requestCount, 1)
+            XCTAssertEqual(alternativeStub.requestCount, 3)
+
+            guard case .imageSettingError(reason: .alternativeSourcesExhausted(let errorInfo)) = result.error else {
+                XCTFail("The error should be alternativeSourcesExhausted, got: \(result)")
+                return
+            }
+            XCTAssertEqual(errorInfo.count, 2)
+            XCTAssertEqual(errorInfo.last?.source.url, alternativeURL)
+            XCTAssertTrue(errorInfo.last?.error.isInvalidResponseStatusCode(404) ?? false)
+        }
+        waitForExpectations(timeout: 10, handler: nil)
+    }
+
     func testImagePrefetcherCanRetry() {
         let exp = expectation(description: #function)
 
