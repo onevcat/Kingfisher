@@ -82,8 +82,11 @@ public class RetryContext: @unchecked Sendable {
 
     @discardableResult
     func increaseRetryCount(with error: KingfisherError) -> RetryContext {
-        self.error = error
-        return increaseRetryCount()
+        propertyQueue.sync {
+            _error = error
+            _retriedCount += 1
+        }
+        return self
     }
 }
 
