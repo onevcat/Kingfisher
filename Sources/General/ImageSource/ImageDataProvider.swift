@@ -271,8 +271,13 @@ public struct ThumbnailImageDataProvider: ImageDataProvider {
     /// Whether to always create a thumbnail even if the image is smaller than maxPixelSize
     public var alwaysCreateThumbnail: Bool
     
-    /// The cache key for this provider
-    public var cacheKey: String
+    private var customCacheKey: String?
+
+    /// The cache key for this provider. Unless overridden, it reflects the current thumbnail options.
+    public var cacheKey: String {
+        get { customCacheKey ?? "\(url.absoluteString)_thumb_\(maxPixelSize)_\(alwaysCreateThumbnail)" }
+        set { customCacheKey = newValue }
+    }
     
     /// Creates a new thumbnail data provider
     /// - Parameters:
@@ -288,7 +293,7 @@ public struct ThumbnailImageDataProvider: ImageDataProvider {
         self.url = url
         self.maxPixelSize = maxPixelSize
         self.alwaysCreateThumbnail = alwaysCreateThumbnail
-        self.cacheKey = cacheKey ?? "\(url.absoluteString)_thumb_\(maxPixelSize)_\(alwaysCreateThumbnail)"
+        self.customCacheKey = cacheKey
     }
     
     public func data(handler: @escaping @Sendable (Result<Data, any Error>) -> Void) {
