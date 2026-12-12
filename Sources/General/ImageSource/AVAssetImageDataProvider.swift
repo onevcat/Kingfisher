@@ -51,17 +51,8 @@ public struct AVAssetImageDataProvider: ImageDataProvider {
     /// The time at which the image should be generated in the asset.
     public let time: CMTime
 
-    private var internalKey: String {
-        guard let url = (assetImageGenerator.asset as? AVURLAsset)?.url else {
-            return UUID().uuidString
-        }
-        return url.cacheKey
-    }
-
     /// The cache key used by `self`.
-    public var cacheKey: String {
-        return "\(internalKey)_\(time.seconds)"
-    }
+    public let cacheKey: String
 
     /// Creates an asset image data provider.
     /// - Parameters:
@@ -70,6 +61,9 @@ public struct AVAssetImageDataProvider: ImageDataProvider {
     public init(assetImageGenerator: AVAssetImageGenerator, time: CMTime) {
         self.assetImageGenerator = assetImageGenerator
         self.time = time
+        // A composition has no URL. Keep its fallback key stable across cache reads and writes.
+        let assetKey = (assetImageGenerator.asset as? AVURLAsset)?.url.cacheKey ?? UUID().uuidString
+        self.cacheKey = "\(assetKey)_\(time.seconds)"
     }
 
     /// Creates an asset image data provider.
