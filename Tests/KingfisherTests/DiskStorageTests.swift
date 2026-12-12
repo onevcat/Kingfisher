@@ -309,6 +309,13 @@ class DiskStorageTests: XCTestCase {
         XCTAssertTrue(self.storage.isCached(forKey: "3"))
     }
 
+    func testKeepFilesAtSizeLimit() throws {
+        try storage.store(value: "12345", forKey: "item")
+        XCTAssertEqual(try storage.totalSize(), storage.config.sizeLimit)
+        XCTAssertTrue(try storage.removeSizeExceededValues().isEmpty)
+        XCTAssertTrue(storage.isCached(forKey: "item"))
+    }
+
     func testRemoveSizeExceeded() {
         let count = 10
         for i in 0..<count {
