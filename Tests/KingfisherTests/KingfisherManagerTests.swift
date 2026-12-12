@@ -705,6 +705,78 @@ class KingfisherManagerTests: XCTestCase {
         waitForExpectations(timeout: 3, handler: nil)
     }
     
+    func testRetrieveImageReturnsTaskWhenProcessingOriginalImage() {
+        let exp = expectation(description: #function)
+        let url = testURLs[0]
+        let processor = SimpleProcessor()
+
+        manager.cache.store(testImage, original: testImageData, forKey: url.cacheKey, toDisk: true) { _ in
+            let task = self.manager.retrieveImage(with: url, options: [.processor(processor)]) { result in
+                XCTAssertNotNil(result.value?.image)
+                XCTAssertTrue(processor.processed)
+                exp.fulfill()
+            }
+            // Processing the cached original can be cancelled, so a task is returned for it.
+            XCTAssertNotNil(task)
+        }
+        waitForExpectations(timeout: 3, handler: nil)
+    }
+
+    func testCancellingTaskWhileProcessingOriginalImageReportsCancellation() {
+        let url = testURLs[0]
+        storeOriginalImage(for: url)
+        let processor = BlockingProcessor(processingStarted: expectation(description: "processing started"))
+        addTeardownBlock { processor.finish() }
+
+        let completion = expectation(description: #function)
+        let task = manager.retrieveImage(with: url, options: [.processor(processor)]) { result in
+            XCTAssertNil(result.value)
+            XCTAssertTrue(result.error?.isTaskCancelled ?? false, "Expected a cancellation, got: \(result)")
+            completion.fulfill()
+        }
+        XCTAssertNotNil(task)
+
+        wait(for: [processor.processingStarted], timeout: 3)
+        task?.cancel()
+        processor.finish()
+        wait(for: [completion], timeout: 3)
+
+        let cached = manager.cache.imageCachedType(forKey: url.cacheKey, processorIdentifier: processor.identifier)
+        XCTAssertFalse(cached.cached, "The processed image of a cancelled request should not be cached")
+    }
+
+    func testCancellingTaskWhileProcessingOriginalImageWithAsyncCacheTypeCheckReportsCancellation() {
+        let url = testURLs[0]
+        storeOriginalImage(for: url)
+        manager.cache.clearMemoryCache()
+        let processor = BlockingProcessor(processingStarted: expectation(description: "processing started"))
+        addTeardownBlock { processor.finish() }
+
+        let completion = expectation(description: #function)
+        let task = manager.retrieveImage(
+            with: url, options: [.processor(processor), .asyncCacheTypeCheck]
+        ) { result in
+            XCTAssertNil(result.value)
+            XCTAssertTrue(result.error?.isTaskCancelled ?? false, "Expected a cancellation, got: \(result)")
+            completion.fulfill()
+        }
+        XCTAssertNotNil(task)
+
+        wait(for: [processor.processingStarted], timeout: 3)
+        task?.cancel()
+        processor.finish()
+        wait(for: [completion], timeout: 3)
+    }
+
+    /// Stores the test image as the unprocessed original of `url`, in memory and on disk.
+    private func storeOriginalImage(for url: URL) {
+        let stored = expectation(description: "original image stored")
+        manager.cache.store(testImage, original: testImageData, forKey: url.cacheKey, toDisk: true) { _ in
+            stored.fulfill()
+        }
+        wait(for: [stored], timeout: 3)
+    }
+
     func testFailingProcessOnOriginalImage() {
         let exp = expectation(description: #function)
         let url = testURLs[0]
@@ -3258,6 +3330,30 @@ private final class ImmediateFailureImageDownloader: ImageDownloader, @unchecked
             reason: .processingFailed(processor: DefaultImageProcessor.default, item: .data(Data()))
         )))
         return task
+    }
+}
+
+/// Holds `process(item:options:)` until `finish()` is called, so a test can act while processing is running.
+final class BlockingProcessor: ImageProcessor, @unchecked Sendable {
+    let identifier = "com.onevcat.Kingfisher.test.BlockingProcessor"
+
+    /// Fulfilled when processing starts.
+    let processingStarted: XCTestExpectation
+    private let processingAllowedToFinish = DispatchSemaphore(value: 0)
+
+    init(processingStarted: XCTestExpectation) {
+        processingStarted.assertForOverFulfill = false
+        self.processingStarted = processingStarted
+    }
+
+    func process(item: ImageProcessItem, options: KingfisherParsedOptionsInfo) -> KFCrossPlatformImage? {
+        processingStarted.fulfill()
+        processingAllowedToFinish.wait()
+        return DefaultImageProcessor.default.process(item: item, options: options)
+    }
+
+    func finish() {
+        processingAllowedToFinish.signal()
     }
 }
 
