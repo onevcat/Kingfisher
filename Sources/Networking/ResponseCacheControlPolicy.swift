@@ -60,13 +60,14 @@ extension HTTPURLResponse {
                 guard parts.count == 2 else {
                     continue
                 }
-                let rawValue = parts[1]
-                    .trimmingCharacters(in: .whitespaces)
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-                guard let seconds = Int(rawValue), seconds >= 0 else {
+                var rawValue = parts[1].trimmingCharacters(in: .whitespaces)
+                if rawValue.first == "\"", rawValue.last == "\"" {
+                    rawValue = String(rawValue.dropFirst().dropLast())
+                }
+                guard let seconds = parseDeltaSeconds(rawValue) else {
                     continue
                 }
-                maxAge = TimeInterval(seconds)
+                maxAge = seconds
             default:
                 continue
             }
@@ -80,14 +81,17 @@ extension HTTPURLResponse {
     /// the time the response already spent in downstream caches, not just the time it sits in
     /// this one.
     var responseAge: TimeInterval {
-        guard let rawValue = value(forHTTPHeaderField: "Age")?
-            .trimmingCharacters(in: .whitespaces),
-              let seconds = Int(rawValue), seconds > 0
-        else {
-            return 0
-        }
-        return TimeInterval(seconds)
+        guard let value = value(forHTTPHeaderField: "Age") else { return 0 }
+        return parseDeltaSeconds(value.trimmingCharacters(in: .whitespaces)) ?? 0
     }
+}
+
+/// RFC 9111 defines delta-seconds as digits only. Int also accepts a leading sign.
+private func parseDeltaSeconds(_ value: String) -> TimeInterval? {
+    guard value.allSatisfy({ $0.isASCII && $0.isNumber }), let seconds = Int(value) else {
+        return nil
+    }
+    return TimeInterval(seconds)
 }
 
 /// Splits a `Cache-Control` header value into directives on commas, honoring quoted strings.

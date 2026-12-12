@@ -3144,6 +3144,14 @@ class CacheControlPolicyParsingTests: XCTestCase {
         XCTAssertNil(response(withHeader: "max-age=0x10").cacheControlPolicy)
     }
 
+    func testMalformedDeltaSeconds() {
+        XCTAssertNil(response(withHeader: "max-age=+60").cacheControlPolicy)
+        XCTAssertNil(response(withHeader: "max-age=-0").cacheControlPolicy)
+        XCTAssertNil(response(withHeader: "max-age=\"60").cacheControlPolicy)
+        XCTAssertNil(response(withHeader: "max-age=60\"").cacheControlPolicy)
+        XCTAssertEqual(response(withHeader: nil, age: "+30").responseAge, 0)
+    }
+
     func testMalformedDirectivesDoNotCrash() {
         XCTAssertNil(response(withHeader: "=").cacheControlPolicy)
         XCTAssertNil(response(withHeader: "").cacheControlPolicy)
