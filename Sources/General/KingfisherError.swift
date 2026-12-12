@@ -92,6 +92,9 @@ public enum KingfisherError: Error {
         /// reason when its work is cancelled, including after the load has started, since it has no
         /// ``SessionDataTask`` either.
         ///
+        /// It is also reported when the ``DownloadTask`` returned for an original image that is processed again from
+        /// the cache is cancelled before the processing finishes.
+        ///
         /// Error Code: 1005
         case asyncTaskContextCancelled
 

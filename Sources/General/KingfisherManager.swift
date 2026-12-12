@@ -225,6 +225,11 @@ public class KingfisherManager: @unchecked Sendable {
     /// it returns `nil` and invokes the `completionHandler` after retrieving the cached image. Otherwise, it downloads
     /// the `resource`, stores it in the cache, and then calls the `completionHandler`.
     ///
+    /// If only the original image is cached and it has to be processed again by the
+    /// ``KingfisherOptionsInfoItem/processor(_:)``, a ``DownloadTask`` is returned so that the processing can be
+    /// cancelled. Calling ``DownloadTask/cancel()`` on it before the processing finishes makes the `completionHandler`
+    /// receive ``KingfisherError/RequestErrorReason/asyncTaskContextCancelled`` instead of the image.
+    ///
     @discardableResult
     public func retrieveImage(
         with resource: any Resource,
@@ -261,6 +266,11 @@ public class KingfisherManager: @unchecked Sendable {
     /// - Note: This method first checks whether the requested `source` is already in the cache. If it is cached,
     /// it returns `nil` and invokes the `completionHandler` after retrieving the cached image. Otherwise, it downloads
     /// the `source`, stores it in the cache, and then calls the `completionHandler`.
+    ///
+    /// If only the original image is cached and it has to be processed again by the
+    /// ``KingfisherOptionsInfoItem/processor(_:)``, a ``DownloadTask`` is returned so that the processing can be
+    /// cancelled. Calling ``DownloadTask/cancel()`` on it before the processing finishes makes the `completionHandler`
+    /// receive ``KingfisherError/RequestErrorReason/asyncTaskContextCancelled`` instead of the image.
     ///
     @discardableResult
     public func retrieveImage(
@@ -474,14 +484,18 @@ public class KingfisherManager: @unchecked Sendable {
                 completionHandler: completionHandler)
         }
 
-        let loadedFromCache = retrieveImageFromCache(
+        switch lookUpImageInCache(
             source: source,
             context: context,
             downloadTaskUpdated: downloadTaskUpdated,
             completionHandler: completionHandler)
-
-        if loadedFromCache {
+        {
+        case .found:
             return nil
+        case .foundOriginal(let reprocessingTask):
+            return reprocessingTask
+        case .notFound:
+            break
         }
 
         if options.onlyFromCache {
@@ -535,6 +549,7 @@ public class KingfisherManager: @unchecked Sendable {
         retrieveImageFromCacheAsync(
             source: source,
             context: context,
+            isCancelled: { shell.isCancelled },
             fallbackDownloadTaskCreated: { task in
                 shell.linkToTask(task)
                 // For non-shell fallback downloads started from original-cache fallback paths,
@@ -847,6 +862,36 @@ public class KingfisherManager: @unchecked Sendable {
         downloadTaskUpdated: DownloadTaskUpdatedBlock?,
         completionHandler: (@Sendable (Result<RetrieveImageResult, KingfisherError>) -> Void)?) -> Bool
     {
+        switch lookUpImageInCache(
+            source: source,
+            context: context,
+            downloadTaskUpdated: downloadTaskUpdated,
+            completionHandler: completionHandler)
+        {
+        case .found, .foundOriginal:
+            return true
+        case .notFound:
+            return false
+        }
+    }
+
+    /// The result of looking up an image in the cache in
+    /// ``lookUpImageInCache(source:context:downloadTaskUpdated:completionHandler:)``.
+    private enum CacheLookupResult {
+        /// Neither the processed image nor its original is cached.
+        case notFound
+        /// The processed image is cached and is being delivered.
+        case found
+        /// Only the original image is cached. It is being processed again, and the task can cancel that.
+        case foundOriginal(DownloadTask)
+    }
+
+    private func lookUpImageInCache(
+        source: Source,
+        context: RetrievingContext<Source>,
+        downloadTaskUpdated: DownloadTaskUpdatedBlock?,
+        completionHandler: (@Sendable (Result<RetrieveImageResult, KingfisherError>) -> Void)?) -> CacheLookupResult
+    {
         let options = context.options
         // 1. Check whether the image was already in target cache. If so, just get it.
         let targetCache = options.targetCache ?? cache
@@ -867,14 +912,14 @@ public class KingfisherManager: @unchecked Sendable {
                 context: context,
                 options: options,
                 completionHandler: completionHandler)
-            return true
+            return .found
         }
 
         // 2. Check whether the original image exists. If so, get it, process it, save to storage and return.
         let originalCache = options.originalCache ?? targetCache
         // No need to store the same file in the same cache again.
         if originalCache === targetCache && options.processor == DefaultImageProcessor.default {
-            return false
+            return .notFound
         }
 
         // Check whether the unprocessed image existing or not.
@@ -890,6 +935,8 @@ public class KingfisherManager: @unchecked Sendable {
             (!canAcceptDiskCache && originalImageCacheType == .memory)
 
         if canUseOriginalImageCache {
+            // Processing the original image has no task of its own, so this one lets the caller cancel it.
+            let reprocessingTask = DownloadTask()
             deliverOriginalCacheHit(
                 originalCache: originalCache,
                 targetCache: targetCache,
@@ -897,19 +944,23 @@ public class KingfisherManager: @unchecked Sendable {
                 source: source,
                 context: context,
                 options: options,
+                isCancelled: { reprocessingTask.isCancelled },
                 fallbackToDownload: { [weak self] in
                     guard let self else { return }
                     let task = self.loadAndCacheImage(
                         source: source,
                         context: context,
                         completionHandler: completionHandler)
+                    if let downloadTask = task?.value {
+                        reprocessingTask.linkToTask(downloadTask)
+                    }
                     downloadTaskUpdated?(task?.value)
                 },
                 completionHandler: completionHandler)
-            return true
+            return .foundOriginal(reprocessingTask)
         }
 
-        return false
+        return .notFound
     }
 
     /// Async counterpart of ``retrieveImageFromCache(source:context:downloadTaskUpdated:completionHandler:)`` used
@@ -923,6 +974,7 @@ public class KingfisherManager: @unchecked Sendable {
     private func retrieveImageFromCacheAsync(
         source: Source,
         context: RetrievingContext<Source>,
+        isCancelled: @escaping @Sendable () -> Bool,
         fallbackDownloadTaskCreated: @escaping @Sendable (DownloadTask) -> Void,
         completionHandler: (@Sendable (Result<RetrieveImageResult, KingfisherError>) -> Void)?,
         onCacheMiss: @escaping @Sendable () -> Void)
@@ -977,6 +1029,7 @@ public class KingfisherManager: @unchecked Sendable {
                         source: source,
                         context: context,
                         options: options,
+                        isCancelled: isCancelled,
                         fallbackToDownload: { [weak self] in
                             guard let self else { return }
                             _ = self.loadAndCacheImage(
@@ -1106,6 +1159,7 @@ public class KingfisherManager: @unchecked Sendable {
         source: Source,
         context: RetrievingContext<Source>,
         options: KingfisherParsedOptionsInfo,
+        isCancelled: @escaping @Sendable () -> Bool,
         fallbackToDownload: @escaping @Sendable () -> Void,
         completionHandler: (@Sendable (Result<RetrieveImageResult, KingfisherError>) -> Void)?)
     {
@@ -1114,6 +1168,13 @@ public class KingfisherManager: @unchecked Sendable {
         let complete: @Sendable (Result<KFCrossPlatformImage?, KingfisherError>) -> Void = { result in
             result.match(
                 onSuccess: { processedImage in
+                    // The processing itself cannot be interrupted, so a cancellation is reported once it ends.
+                    if isCancelled() {
+                        let error = KingfisherError.requestError(reason: .asyncTaskContextCancelled)
+                        options.callbackQueue.execute { completionHandler?(.failure(error)) }
+                        return
+                    }
+
                     if processedImage != nil, options.isSourceTaskStale {
                         let error = KingfisherError.cacheError(reason: .imageNotExisting(key: key))
                         options.callbackQueue.execute { completionHandler?(.failure(error)) }
