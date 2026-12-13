@@ -24,6 +24,7 @@
 //  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 //  THE SOFTWARE.
 
+import AVFoundation
 import XCTest
 @testable import Kingfisher
 
@@ -134,6 +135,18 @@ class ImageDataProviderTests: XCTestCase {
         XCTAssertTrue(called.value)
     }
     
+    func testAVAssetProviderKeepsCacheKeyForComposition() {
+        let generator = AVAssetImageGenerator(asset: AVMutableComposition())
+        let provider = AVAssetImageDataProvider(assetImageGenerator: generator, time: .zero)
+        let source = Source.provider(provider)
+        XCTAssertEqual(source.cacheKey, provider.cacheKey)
+        XCTAssertEqual(source, source)
+
+        let other = AVAssetImageGenerator(asset: AVMutableComposition())
+        let otherProvider = AVAssetImageDataProvider(assetImageGenerator: other, time: .zero)
+        XCTAssertNotEqual(provider.cacheKey, otherProvider.cacheKey)
+    }
+
     func testAVAssetImageDataProviderCacheKeyVariesForRemote() {
         let remoteURL1 = URL(string: "https://example.com/1/hello.mp4")!
         let remoteURL2 = URL(string: "https://example.com/2/hello.mp4")!
