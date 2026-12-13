@@ -591,7 +591,9 @@ class KingfisherManagerTests: XCTestCase {
             // No downloading will happen
             self.manager.retrieveImage(with: url, options: [.processor(p)]) { result in
                 XCTAssertNotNil(result.value?.image)
-                XCTAssertEqual(result.value!.cacheType, .none)
+                // The processed image is built from the memory-cached original, so the
+                // original's cache layer is reported.
+                XCTAssertEqual(result.value!.cacheType, .memory)
                 XCTAssertTrue(p.processed)
                 
                 // The processed image should be cached
@@ -870,7 +872,9 @@ class KingfisherManagerTests: XCTestCase {
                 self.manager.retrieveImage(with: url, options: [.processor(p), .originalCache(originalCache)]) {
                     result in
                     XCTAssertNotNil(result.value?.image)
-                    XCTAssertEqual(result.value!.cacheType, .none)
+                    // The processed image is built from the memory-cached original, so the
+                    // original's cache layer is reported.
+                    XCTAssertEqual(result.value!.cacheType, .memory)
                     XCTAssertTrue(p.processed)
                     
                     // The processed image should be cached
@@ -882,7 +886,111 @@ class KingfisherManagerTests: XCTestCase {
         }
         waitForExpectations(timeout: 3, handler: nil)
     }
-    
+
+    // https://github.com/onevcat/Kingfisher/issues/2226
+    // When the processed image is not cached but the original is, the original is processed
+    // again on the fly. The result should report the cache layer of that original instead of
+    // `.none`, so cache-driven behaviors (such as skipping the transition for cached images)
+    // treat it as a cache hit.
+    func testRetrieveImageFromOriginalCacheReportsOriginalCacheType() async throws {
+        let url = testURLs[0]
+
+        // Original in memory cache -> `.memory`.
+        let memoryOriginalCache = ImageCache(name: "test.original.\(UUID().uuidString)")
+        addTeardownBlock {
+            clearCaches([memoryOriginalCache])
+        }
+        try await memoryOriginalCache.store(
+            testImage,
+            original: testImageData,
+            forKey: url.cacheKey,
+            processorIdentifier: DefaultImageProcessor.default.identifier,
+            toDisk: false
+        )
+
+        let memoryProcessor = RoundCornerImageProcessor(cornerRadius: 20)
+        let memoryResult = try await manager.retrieveImage(
+            with: url,
+            options: [.processor(memoryProcessor), .originalCache(memoryOriginalCache)]
+        )
+        XCTAssertNotNil(memoryResult.image)
+        XCTAssertEqual(memoryResult.cacheType, .memory)
+
+        // Original in disk cache only -> `.disk`.
+        let diskOriginalCache = ImageCache(name: "test.original.\(UUID().uuidString)")
+        addTeardownBlock {
+            clearCaches([diskOriginalCache])
+        }
+        try await diskOriginalCache.store(
+            testImage,
+            original: testImageData,
+            forKey: url.cacheKey,
+            processorIdentifier: DefaultImageProcessor.default.identifier,
+            toDisk: true
+        )
+        diskOriginalCache.clearMemoryCache()
+
+        let diskProcessor = RoundCornerImageProcessor(cornerRadius: 40)
+        let diskResult = try await manager.retrieveImage(
+            with: url,
+            options: [.processor(diskProcessor), .originalCache(diskOriginalCache)]
+        )
+        XCTAssertNotNil(diskResult.image)
+        XCTAssertEqual(diskResult.cacheType, .disk)
+    }
+
+    // The custom-cache route (`loadOriginalImage`) reports the cache layer that the cache's own
+    // retrieval result carries. https://github.com/onevcat/Kingfisher/pull/2690
+    func testRetrieveImageFromOriginalCacheSubclassReportsOriginalCacheType() async throws {
+        let url = testURLs[0]
+
+        // A subclass returning a disk result.
+        let diskCache = OverridingImageCache(name: "test.original.\(UUID().uuidString)")
+        addTeardownBlock {
+            clearCaches([diskCache])
+        }
+        // Make the existence probe succeed; the subclass override serves the image itself.
+        try await diskCache.store(
+            testImage,
+            original: testImageData,
+            forKey: url.cacheKey,
+            processorIdentifier: DefaultImageProcessor.default.identifier,
+            toDisk: true
+        )
+        diskCache.clearMemoryCache()
+
+        let diskProcessor = RoundCornerImageProcessor(cornerRadius: 20)
+        let diskResult = try await manager.retrieveImage(
+            with: url,
+            options: [.processor(diskProcessor), .originalCache(diskCache)]
+        )
+        XCTAssertNotNil(diskResult.image)
+        XCTAssertEqual(diskCache.retrievalCount.value, 1)
+        XCTAssertEqual(diskResult.cacheType, .disk)
+
+        // A subclass returning a memory result.
+        let memoryCache = MemoryReturningImageCache(name: "test.original.\(UUID().uuidString)")
+        addTeardownBlock {
+            clearCaches([memoryCache])
+        }
+        try await memoryCache.store(
+            testImage,
+            original: testImageData,
+            forKey: url.cacheKey,
+            processorIdentifier: DefaultImageProcessor.default.identifier,
+            toDisk: true
+        )
+        memoryCache.clearMemoryCache()
+
+        let memoryProcessor = RoundCornerImageProcessor(cornerRadius: 40)
+        let memoryResult = try await manager.retrieveImage(
+            with: url,
+            options: [.processor(memoryProcessor), .originalCache(memoryCache)]
+        )
+        XCTAssertNotNil(memoryResult.image)
+        XCTAssertEqual(memoryResult.cacheType, .memory)
+    }
+
     func testCouldProcessDoNotHappenWhenSerializerCachesTheProcessedData() async throws {
         let provider = SimpleImageDataProvider(cacheKey: #function) { .success(testImageData) }
         let s = DefaultCacheSerializer()
@@ -2338,7 +2446,8 @@ class KingfisherManagerTests: XCTestCase {
             ]
         )
 
-        XCTAssertEqual(result.cacheType, .none)
+        // The original was served from the disk cache, so its cache layer is reported.
+        XCTAssertEqual(result.cacheType, .disk)
         XCTAssertTrue(
             manager.cache.imageCachedType(
                 forKey: url.cacheKey,
@@ -2365,7 +2474,8 @@ class KingfisherManagerTests: XCTestCase {
         NetworkStubRegistry.reset()
         let second = RoundCornerImageProcessor(cornerRadius: 40)
         result = try await manager.retrieveImage(with: url, options: options + [.processor(second)])
-        XCTAssertEqual(result.cacheType, .none)
+        // The original was served from the disk cache, so its cache layer is reported.
+        XCTAssertEqual(result.cacheType, .disk)
         XCTAssertTrue(
             manager.cache.imageCachedType(
                 forKey: url.cacheKey,
@@ -2524,9 +2634,10 @@ class KingfisherManagerTests: XCTestCase {
                 with: url,
                 options: [.processor(processor), .asyncCacheTypeCheck, .cacheOriginalImage]
             ) { result in
-                // Original was cached, processed image built from it; first time returns .none.
+                // Original was cached on disk, processed image built from it; the original's
+                // cache layer is reported.
                 XCTAssertNotNil(result.value?.image)
-                XCTAssertEqual(result.value!.cacheType, .none)
+                XCTAssertEqual(result.value!.cacheType, .disk)
 
                 manager.retrieveImage(
                     with: url,
@@ -3785,6 +3896,17 @@ private final class OverridingImageCache: ImageCache, @unchecked Sendable {
     {
         retrievalCount.withValue { $0 += 1 }
         callbackQueue.execute { completionHandler?(.success(.disk(testImage))) }
+    }
+}
+
+private final class MemoryReturningImageCache: ImageCache, @unchecked Sendable {
+    override func retrieveImage(
+        forKey key: String,
+        options: KingfisherParsedOptionsInfo,
+        callbackQueue: CallbackQueue = .mainCurrentOrAsync,
+        completionHandler: (@Sendable (Result<ImageCacheResult, KingfisherError>) -> Void)?)
+    {
+        callbackQueue.execute { completionHandler?(.success(.memory(testImage))) }
     }
 }
 

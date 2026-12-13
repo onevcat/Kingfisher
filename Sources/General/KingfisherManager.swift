@@ -61,6 +61,10 @@ public struct RetrieveImageResult: Sendable {
     /// If the image was freshly downloaded from the network and not retrieved from any cache, `.none` will be returned.
     /// Otherwise, either ``CacheType/memory`` or ``CacheType/disk`` will be returned, allowing you to determine whether
     /// the image was retrieved from memory or disk cache.
+    ///
+    /// When the requested processed image is not cached but its original (unprocessed) image is, the original is
+    /// retrieved from the cache and processed again on the fly. In that case the cache layer of the original image
+    /// is reported, since no network fetch was involved.
     public let cacheType: CacheType
 
     /// The ``Source`` to which this result is related. This indicates where the `image` referenced by `self` is located.
@@ -1158,7 +1162,7 @@ public class KingfisherManager: @unchecked Sendable {
     {
         let processingQueue = options.processingQueue ?? self.processingQueue
 
-        let complete: @Sendable (Result<KFCrossPlatformImage?, KingfisherError>) -> Void = { result in
+        let complete: @Sendable (Result<(image: KFCrossPlatformImage?, cacheType: CacheType), KingfisherError>) -> Void = { result in
             // The processing itself cannot be interrupted, so a cancellation is reported once it ends. This is
             // checked before the result is looked at, so a processor that fails after `cancel()` is still reported
             // as a cancellation and does not move on to an alternative source or a retry.
@@ -1169,7 +1173,8 @@ public class KingfisherManager: @unchecked Sendable {
             }
 
             result.match(
-                onSuccess: { processedImage in
+                onSuccess: { payload in
+                    let (processedImage, cacheType) = payload
                     if processedImage != nil, options.isSourceTaskStale {
                         let error = KingfisherError.cacheError(reason: .imageNotExisting(key: key))
                         options.callbackQueue.execute { completionHandler?(.failure(error)) }
@@ -1204,7 +1209,7 @@ public class KingfisherManager: @unchecked Sendable {
                     let image = options.imageModifier?.modify(processedImage) ?? processedImage
                     let result = RetrieveImageResult(
                         image: image,
-                        cacheType: .none,
+                        cacheType: cacheType,
                         source: source,
                         originalSource: context.originalSource,
                         data: { options.cacheSerializer.data(with: processedImage, original: nil) }
@@ -1240,27 +1245,27 @@ public class KingfisherManager: @unchecked Sendable {
                 complete(.failure(error))
 
             case .success(.none):
-                complete(.success(nil))
+                complete(.success((nil, CacheType.none)))
 
-            case .success(.processed(let image)):
+            case .success(.processed(let image, let cacheType)):
                 guard options.backgroundDecode else {
-                    complete(.success(image))
+                    complete(.success((image, cacheType)))
                     return
                 }
-                processingQueue.execute { complete(.success(image.kf.decoded)) }
+                processingQueue.execute { complete(.success((image.kf.decoded, cacheType))) }
 
-            case .success(.unprocessedData(let data)):
+            case .success(.unprocessedData(let data, let cacheType)):
                 processingQueue.execute {
                     guard let image = options.cacheSerializer.image(with: data, options: options) else {
-                        complete(.success(nil))
+                        complete(.success((nil, CacheType.none)))
                         return
                     }
                     let processed = Self.process(.image(image), with: options.processor, options: options)
                     guard options.backgroundDecode else {
-                        complete(processed)
+                        complete(processed.map { ($0, cacheType) })
                         return
                     }
-                    complete(processed.map { $0?.kf.decoded })
+                    complete(processed.map { ($0?.kf.decoded, cacheType) })
                 }
             }
         }
@@ -1320,7 +1325,7 @@ public class KingfisherManager: @unchecked Sendable {
                     processingQueue.execute {
                         completionHandler(
                             Self.process(.image(image), with: processor, options: options)
-                                .map { $0.map(SharedOriginalImage.processed) ?? .none }
+                                .map { $0.map { SharedOriginalImage.processed($0, cacheResult.cacheType) } ?? .none }
                         )
                     }
                 },
@@ -1362,7 +1367,7 @@ public class KingfisherManager: @unchecked Sendable {
             processingQueue.execute {
                 completionHandler(
                     Self.process(.image(image), with: processor, options: options)
-                        .map { $0.map(SharedOriginalImage.processed) ?? .none }
+                        .map { $0.map { SharedOriginalImage.processed($0, .memory) } ?? .none }
                 )
             }
             return
@@ -1380,10 +1385,10 @@ public class KingfisherManager: @unchecked Sendable {
                     // A processor is free to accept an image but not data. Reporting the bytes lets each
                     // request deserialize them with its own serializer instead of sharing one result.
                     guard let image = processor.process(item: .data(data), options: options) else {
-                        completionHandler(.success(.unprocessedData(data)))
+                        completionHandler(.success(.unprocessedData(data, .disk)))
                         return
                     }
-                    completionHandler(.success(.processed(image)))
+                    completionHandler(.success(.processed(image, .disk)))
                 }
 
             case .success(.stale):
@@ -1643,11 +1648,13 @@ class RetrievingContext<SourceType>: @unchecked Sendable {
 /// What an original cache hit can share between the requests waiting on it.
 enum SharedOriginalImage: Sendable {
 
-    /// The processor produced this image from the stored data.
-    case processed(KFCrossPlatformImage)
+    /// The processor produced this image from the stored image or data. The associated ``CacheType``
+    /// is the cache layer the original was retrieved from.
+    case processed(KFCrossPlatformImage, CacheType)
 
-    /// The processor did not accept the stored data. Each request deserializes it with its own serializer.
-    case unprocessedData(Data)
+    /// The processor did not accept the stored data. Each request deserializes it with its own
+    /// serializer. The associated ``CacheType`` is the cache layer the original data was read from.
+    case unprocessedData(Data, CacheType)
 
     /// No usable original.
     case none
