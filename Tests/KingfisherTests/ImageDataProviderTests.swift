@@ -201,6 +201,29 @@ class ImageDataProviderTests: XCTestCase {
         XCTAssertEqual(source.cacheKey, "hello")
     }
     
+    func testThumbnailCacheKeyTracksChangesToThumbnailOptions() {
+        let url = URL(string: "https://example.com/image.png")!
+        var provider = ThumbnailImageDataProvider(url: url, maxPixelSize: 64)
+        let originalKey = provider.cacheKey
+        provider.maxPixelSize = 128
+        XCTAssertNotEqual(provider.cacheKey, originalKey)
+        XCTAssertEqual(provider.cacheKey, ThumbnailImageDataProvider(url: url, maxPixelSize: 128).cacheKey)
+
+        let resizedKey = provider.cacheKey
+        provider.alwaysCreateThumbnail = false
+        XCTAssertNotEqual(provider.cacheKey, resizedKey)
+    }
+
+    func testThumbnailCacheKeyRespectsOverrides() {
+        let url = URL(string: "https://example.com/image.png")!
+        var provider = ThumbnailImageDataProvider(url: url, maxPixelSize: 64, cacheKey: "custom")
+        provider.maxPixelSize = 128
+        XCTAssertEqual(provider.cacheKey, "custom")
+        provider.cacheKey = "replacement"
+        provider.alwaysCreateThumbnail = false
+        XCTAssertEqual(provider.cacheKey, "replacement")
+    }
+
     func testBase64ImageDataProvider() {
         let base64String = testImageData.base64EncodedString()
         let provider = Base64ImageDataProvider(base64String: base64String, cacheKey: "123")
