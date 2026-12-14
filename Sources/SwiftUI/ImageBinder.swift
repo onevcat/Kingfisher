@@ -175,6 +175,14 @@ extension KFImage {
                         self.updateProgress(downloaded: size, total: total)
                         context.onProgressDelegate.call((size, total))
                     },
+                    downloadTaskUpdated: { [weak self] task in
+                        // A retry or an alternative source starts a new task. Keep it, so that `cancel()` and the
+                        // priority changes reach the download that is running.
+                        CallbackQueueMain.currentOrAsync { [weak self] in
+                            guard let self, self.loadingGeneration == generation else { return }
+                            self.downloadTask = task
+                        }
+                    },
                     progressiveImageSetter: { [weak self] image in
                         CallbackQueueMain.currentOrAsync { [weak self] in
                             guard let self, self.loadingGeneration == generation else { return }
