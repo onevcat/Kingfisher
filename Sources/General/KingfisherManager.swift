@@ -1166,15 +1166,17 @@ public class KingfisherManager: @unchecked Sendable {
         let processingQueue = options.processingQueue ?? self.processingQueue
 
         let complete: @Sendable (Result<KFCrossPlatformImage?, KingfisherError>) -> Void = { result in
+            // The processing itself cannot be interrupted, so a cancellation is reported once it ends. This is
+            // checked before the result is looked at, so a processor that fails after `cancel()` is still reported
+            // as a cancellation and does not move on to an alternative source or a retry.
+            if isCancelled() {
+                let error = KingfisherError.requestError(reason: .asyncTaskContextCancelled)
+                options.callbackQueue.execute { completionHandler?(.failure(error)) }
+                return
+            }
+
             result.match(
                 onSuccess: { processedImage in
-                    // The processing itself cannot be interrupted, so a cancellation is reported once it ends.
-                    if isCancelled() {
-                        let error = KingfisherError.requestError(reason: .asyncTaskContextCancelled)
-                        options.callbackQueue.execute { completionHandler?(.failure(error)) }
-                        return
-                    }
-
                     if processedImage != nil, options.isSourceTaskStale {
                         let error = KingfisherError.cacheError(reason: .imageNotExisting(key: key))
                         options.callbackQueue.execute { completionHandler?(.failure(error)) }
@@ -1450,6 +1452,10 @@ extension KingfisherManager {
     /// it returns `nil` and invokes the `completionHandler` after retrieving the cached image. Otherwise, it downloads
     /// the `resource`, stores it in the cache, and then calls the `completionHandler`.
     ///
+    /// If only the original image is cached and it has to be processed again by the
+    /// ``KingfisherOptionsInfoItem/processor(_:)``, cancelling the Swift `Task` before the processing finishes makes
+    /// this method throw ``KingfisherError/RequestErrorReason/asyncTaskContextCancelled``.
+    ///
     public func retrieveImage(
         with resource: any Resource,
         options: KingfisherOptionsInfo? = nil,
@@ -1477,6 +1483,10 @@ extension KingfisherManager {
     /// - Note: This method first checks whether the requested `source` is already in the cache. If it is cached,
     /// it returns `nil` and invokes the `completionHandler` after retrieving the cached image. Otherwise, it downloads
     /// the `source`, stores it in the cache, and then calls the `completionHandler`.
+    ///
+    /// If only the original image is cached and it has to be processed again by the
+    /// ``KingfisherOptionsInfoItem/processor(_:)``, cancelling the Swift `Task` before the processing finishes makes
+    /// this method throw ``KingfisherError/RequestErrorReason/asyncTaskContextCancelled``.
     ///
     public func retrieveImage(
         with source: Source,
