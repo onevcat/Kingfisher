@@ -236,6 +236,43 @@ class ImageViewExtensionTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(KingfisherManager.shared.cache.imageCachedType(forKey: url.cacheKey).cached)
     }
 
+    // A retry starts a new download task. `cancelDownloadTask()` has to reach it, as it does for image views.
+    @MainActor func testTextAttachmentCancelStopsRetriedDownload() {
+        let completion = expectation(description: #function)
+        let url = URL(string: "https://kingfisher.test/attachment-retry-\(UUID().uuidString)")!
+        stub(url, errorCode: 404)
+        let retriedStub = LockIsolated<NetworkStub?>(nil)
+        let delayRetry = DelayRetryStrategy(maxRetryCount: 3, retryInterval: .seconds(0))
+        let retry = RecordingRetryStrategy { context, retryHandler in
+            if context.retriedCount == 0 {
+                // Hold the retried request so it is still in flight when the download is cancelled.
+                retriedStub.setValue(heldStub(url, data: testImageData))
+            }
+            delayRetry.retry(context: context, retryHandler: retryHandler)
+        }
+
+        let attachment = NSTextAttachment()
+        attachment.kf.setImage(
+            with: url,
+            attributedView: KFCrossPlatformView(),
+            options: [.retryStrategy(retry)],
+            completionHandler: { result in
+                XCTAssertTrue(result.error?.isTaskCancelled ?? false, "Expected a cancellation, got: \(result)")
+                completion.fulfill()
+            }
+        )
+
+        let retried = expectation(description: "The retried request is in flight")
+        poll(until: { retriedStub.value?.requestCount == 1 }) { retried.fulfill() }
+        wait(for: [retried], timeout: 3)
+        attachment.kf.cancelDownloadTask()
+
+        wait(for: [completion], timeout: 3)
+        if let retriedStub = retriedStub.value {
+            wait(for: [retriedStub.stoppedRequestExpectation()], timeout: 3)
+        }
+    }
+
     #if canImport(PhotosUI) && !os(watchOS)
     @MainActor func testLivePhotoViewNotRetainedByInFlightDownload() {
         let completion = expectation(description: #function)

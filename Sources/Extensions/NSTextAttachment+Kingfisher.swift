@@ -201,6 +201,9 @@ extension KingfisherWrapper where Base: NSTextAttachment {
         let task = KingfisherManager.shared.retrieveImage(
             with: source,
             options: finalOptions,
+            downloadTaskUpdated: { task in
+                CallbackQueueMain.currentOrAsync { weakBase.value?.kf.imageTask = task }
+            },
             progressiveImageSetter: { weakBase.value?.image = $0 },
             referenceTaskIdentifierChecker: { !token.isCancelled },
             completionHandler: { result in
