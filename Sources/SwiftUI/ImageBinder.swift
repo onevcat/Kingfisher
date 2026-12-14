@@ -166,7 +166,8 @@ extension KFImage {
             let generation = loadingGeneration
 
             progress = .init()
-            downloadTask = KingfisherManager.shared
+            downloadTask = nil
+            let task = KingfisherManager.shared
                 .retrieveImage(
                     with: source,
                     options: context.options,
@@ -268,6 +269,11 @@ extension KFImage {
                             }
                         }
                 })
+            // A source that fails at once can start an alternative source before `retrieveImage` returns. Its task is
+            // already reported through `downloadTaskUpdated`, so the returned value must not replace it.
+            if loadingGeneration == generation, loading, downloadTask == nil {
+                downloadTask = task
+            }
         }
         
         private func updateProgress(downloaded: Int64, total: Int64) {

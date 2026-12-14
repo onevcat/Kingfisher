@@ -307,6 +307,51 @@ class ImageViewExtensionTests: XCTestCase, @unchecked Sendable {
         )
     }
 
+    // A request modifier that rejects the first URL fails it at once, so the alternative source starts before
+    // `setImage` returns. `cancelDownloadTask()` has to reach that download.
+    @MainActor func testImageViewCancelStopsAlternativeSourceStartedBeforeSetImageReturns() {
+        let imageView = self.imageView!
+        assertCancelStopsAlternativeSourceStartedBeforeSetImageReturns(
+            setImage: { url, options, completion in
+                imageView.kf.setImage(with: url, options: options, completionHandler: completion)
+            },
+            cancel: { imageView.kf.cancelDownloadTask() }
+        )
+    }
+
+    @MainActor func testTextAttachmentCancelStopsAlternativeSourceStartedBeforeSetImageReturns() {
+        let attachment = NSTextAttachment()
+        assertCancelStopsAlternativeSourceStartedBeforeSetImageReturns(
+            setImage: { url, options, completion in
+                attachment.kf.setImage(
+                    with: url, attributedView: KFCrossPlatformView(), options: options, completionHandler: completion)
+            },
+            cancel: { attachment.kf.cancelDownloadTask() }
+        )
+    }
+
+    @MainActor private func assertCancelStopsAlternativeSourceStartedBeforeSetImageReturns(
+        setImage: (URL, KingfisherOptionsInfo, @escaping @MainActor @Sendable (Result<RetrieveImageResult, KingfisherError>) -> Void) -> Void,
+        cancel: () -> Void,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let originalURL = URL(string: "https://kingfisher.test/rejected-\(UUID().uuidString)")!
+        let alternativeURL = URL(string: "https://kingfisher.test/alternative-\(UUID().uuidString)")!
+        let alternativeStub = heldStub(alternativeURL, data: testImageData)
+        let modifier = AnyModifier { $0.url == originalURL ? nil : $0 }
+        let cancelled = expectation(description: "The alternative loading reports the cancellation")
+        setImage(originalURL, [.requestModifier(modifier), .alternativeSources([.network(alternativeURL)])], { result in
+            XCTAssertTrue(result.error?.isTaskCancelled ?? false, "Expected a cancellation, got: \(result)",
+                          file: file, line: line)
+            cancelled.fulfill()
+        })
+        wait(for: [alternativeStub.requestExpectation()], timeout: 3)
+
+        cancel()
+        wait(for: [cancelled, alternativeStub.stoppedRequestExpectation()], timeout: 3)
+    }
+
     @MainActor private func assertRetryOfReplacedLoadingDoesNotReplaceCurrentTask(
         setImage: (URL, KingfisherOptionsInfo, @escaping @MainActor @Sendable (Result<RetrieveImageResult, KingfisherError>) -> Void) -> Void,
         cancel: () -> Void,

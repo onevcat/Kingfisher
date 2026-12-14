@@ -416,6 +416,32 @@ class ImageBinderTests: XCTestCase {
         replacedRetriedStub.value?.release()
     }
 
+    // A request modifier that rejects the first URL fails it at once, so the alternative source starts before
+    // `retrieveImage` returns. The returned value must not replace the task of the alternative source.
+    @MainActor
+    func testCancelStopsAlternativeSourceStartedBeforeRetrieveReturns() async {
+        defer { NetworkStubRegistry.reset() }
+        let originalURL = URL(string: "https://example.com/binder-rejected-\(UUID().uuidString).png")!
+        let alternativeURL = URL(string: "https://example.com/binder-alternative-\(UUID().uuidString).png")!
+        let alternativeStub = heldStub(alternativeURL, data: testImagePNGData)
+        let context = KFImage.Context<Image>(source: .network(originalURL))
+        context.options.requestModifier = AnyModifier { $0.url == originalURL ? nil : $0 }
+        context.options.alternativeSources = [.network(alternativeURL)]
+        let failure = expectation(description: "The alternative loading reports the cancellation")
+        context.onFailureDelegate.delegate(on: self) { _, error in
+            XCTAssertTrue(error.isTaskCancelled, "Expected a cancellation, got: \(error)")
+            failure.fulfill()
+        }
+
+        let binder = KFImage.ImageBinder()
+        binder.start(context: context)
+        await alternativeStub.waitForRequest()
+        binder.cancel()
+
+        await fulfillment(of: [failure], timeout: 3)
+        await alternativeStub.waitForStoppedRequest()
+    }
+
     @MainActor
     func testReducingPriorityDoesNotAffectHigherPriorityConsumer() {
         let tasks = makeSharedDownloadTasks(

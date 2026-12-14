@@ -331,6 +331,7 @@ extension KingfisherWrapper where Base: KFCrossPlatformImageView {
         // See https://github.com/onevcat/Kingfisher/issues/2313
         let weakBase = WeakBox(base)
 
+        imageTask = nil
         let task = KingfisherManager.shared.retrieveImage(
             with: source,
             options: finalOptions,
@@ -394,7 +395,11 @@ extension KingfisherWrapper where Base: KFCrossPlatformImageView {
                 }
             }
         )
-        imageTask = task
+        // A source that fails at once can start an alternative source before `retrieveImage` returns. Its task is
+        // already reported through `downloadTaskUpdated`, so the returned value must not replace it.
+        if taskIdentifier == issuedIdentifier, imageTask == nil {
+            imageTask = task
+        }
         return task
     }
 
