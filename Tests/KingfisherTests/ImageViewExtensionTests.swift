@@ -273,6 +273,85 @@ class ImageViewExtensionTests: XCTestCase, @unchecked Sendable {
         }
     }
 
+    // A loading replaced by a new `setImage` can still start a retry later. Its task must not replace the task of the
+    // current loading, or `cancelDownloadTask()` would stop the wrong download.
+    @MainActor func testTextAttachmentRetryOfReplacedLoadingDoesNotReplaceCurrentTask() {
+        let attachment = NSTextAttachment()
+        assertRetryOfReplacedLoadingDoesNotReplaceCurrentTask(
+            setImage: { url, options, completion in
+                attachment.kf.setImage(
+                    with: url, attributedView: KFCrossPlatformView(), options: options, completionHandler: completion)
+            },
+            cancel: { attachment.kf.cancelDownloadTask() }
+        )
+    }
+
+    @MainActor func testImageViewRetryOfReplacedLoadingDoesNotReplaceCurrentTask() {
+        let imageView = self.imageView!
+        assertRetryOfReplacedLoadingDoesNotReplaceCurrentTask(
+            setImage: { url, options, completion in
+                imageView.kf.setImage(with: url, options: options, completionHandler: completion)
+            },
+            cancel: { imageView.kf.cancelDownloadTask() }
+        )
+    }
+
+    // Buttons and other image components share this code path.
+    @MainActor func testImageComponentRetryOfReplacedLoadingDoesNotReplaceCurrentTask() {
+        let component = TestImageComponent()
+        assertRetryOfReplacedLoadingDoesNotReplaceCurrentTask(
+            setImage: { url, options, completion in
+                component.kf.setImage(with: .network(url), options: options, completionHandler: completion)
+            },
+            cancel: { component.kf.cancelDownloadTask() }
+        )
+    }
+
+    @MainActor private func assertRetryOfReplacedLoadingDoesNotReplaceCurrentTask(
+        setImage: (URL, KingfisherOptionsInfo, @escaping @MainActor @Sendable (Result<RetrieveImageResult, KingfisherError>) -> Void) -> Void,
+        cancel: () -> Void,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let replacedURL = URL(string: "https://kingfisher.test/replaced-\(UUID().uuidString)")!
+        stub(replacedURL, errorCode: 404)
+        let pendingRetry = LockIsolated<(@Sendable (RetryDecision) -> Void)?>(nil)
+        let replacedRetriedStub = LockIsolated<NetworkStub?>(nil)
+        let retry = RecordingRetryStrategy { _, retryHandler in
+            // Keep the decision until the loading has been replaced.
+            replacedRetriedStub.setValue(heldStub(replacedURL, data: testImageData))
+            pendingRetry.setValue(retryHandler)
+        }
+        setImage(replacedURL, [.retryStrategy(retry)], { _ in })
+        let failed = expectation(description: "The replaced loading waits for its retry decision")
+        poll(until: { pendingRetry.value != nil }) { failed.fulfill() }
+        wait(for: [failed], timeout: 3)
+
+        let currentURL = URL(string: "https://kingfisher.test/current-\(UUID().uuidString)")!
+        let currentStub = heldStub(currentURL, data: testImageData)
+        let currentCancelled = expectation(description: "The current loading reports the cancellation")
+        setImage(currentURL, [], { result in
+            XCTAssertTrue(result.error?.isTaskCancelled ?? false, "Expected a cancellation, got: \(result)",
+                          file: file, line: line)
+            currentCancelled.fulfill()
+        })
+        wait(for: [currentStub.requestExpectation()], timeout: 3)
+
+        pendingRetry.value?(.retry(userInfo: nil))
+        if let replacedRetriedStub = replacedRetriedStub.value {
+            wait(for: [replacedRetriedStub.requestExpectation()], timeout: 3)
+        }
+        // Let the task update of the replaced loading reach the main queue.
+        let settled = expectation(description: "Main queue settled")
+        DispatchQueue.main.async { settled.fulfill() }
+        wait(for: [settled], timeout: 3)
+
+        cancel()
+        wait(for: [currentCancelled, currentStub.stoppedRequestExpectation()], timeout: 3)
+        XCTAssertEqual(replacedRetriedStub.value?.stoppedRequestCount, 0, file: file, line: line)
+        replacedRetriedStub.value?.release()
+    }
+
     #if canImport(PhotosUI) && !os(watchOS)
     @MainActor func testLivePhotoViewNotRetainedByInFlightDownload() {
         let completion = expectation(description: #function)

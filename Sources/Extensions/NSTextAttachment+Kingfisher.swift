@@ -202,7 +202,11 @@ extension KingfisherWrapper where Base: NSTextAttachment {
             with: source,
             options: finalOptions,
             downloadTaskUpdated: { task in
-                CallbackQueueMain.currentOrAsync { weakBase.value?.kf.imageTask = task }
+                CallbackQueueMain.currentOrAsync {
+                    // A replaced loading can still start a retry, and its task must not replace the current one.
+                    guard let base = weakBase.value, base.kf.taskIdentifier == issuedIdentifier else { return }
+                    base.kf.imageTask = task
+                }
             },
             progressiveImageSetter: { weakBase.value?.image = $0 },
             referenceTaskIdentifierChecker: { !token.isCancelled },

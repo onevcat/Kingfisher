@@ -446,7 +446,9 @@ extension KingfisherWrapper where Base: AnyObject {
             options: finalOptions,
             downloadTaskUpdated: { task in
                 Task { @MainActor in
-                    guard let base = weakBase.value else { return }
+                    // A replaced loading can still start a retry, and its task must not replace the current one.
+                    guard let base = weakBase.value,
+                          taskAccessor.getTaskIdentifier(.init(base)) == issuedIdentifier else { return }
                     taskAccessor.setTask(.init(base), task)
                 }
             },
