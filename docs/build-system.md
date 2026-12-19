@@ -127,9 +127,15 @@ Both pull requests and pushes to `master` run the full [test suite](../.github/w
 
 Each compatibility job builds two SDKs on one runner. Building the target directly also works when the matching simulator runtime is missing. Both events include a SwiftPM build and a privacy manifest check in a consumer app. In total, pull requests run 13 jobs and pushes to `master` run 17.
 
-The [Xcode setup action](../.github/actions/setup-xcode/action.yml) selects the toolchain for the job. It caches only `CompilationCache.noindex` for that Xcode version and target. Xcode checks the compiler inputs on each build. A cache hit in Actions means the archive was restored. Check `CompilationCacheMetrics` in the build log for the number of tasks Xcode reused.
+The [Xcode setup action](../.github/actions/setup-xcode/action.yml) selects the toolchain for the job. It caches only `CompilationCache.noindex` for that Xcode version and target. Xcode checks the compiler inputs on each build. A cache hit in Actions means the archive was restored. Check the compilation cache line in the job summary for the number of tasks Xcode reused.
 
 To measure a cold build, use a new `DERIVED_DATA_PATH`. To simulate a hosted cache hit, keep only its `CompilationCache.noindex` directory and use the same path on the next run. A normal local rerun can also reuse the build products.
+
+### Reading CI logs
+
+[ci-log.rb](../Scripts/ci-log.rb) prints progress and adds a summary to each job. It lists retries and up to five tests that took at least two seconds. The runner's preinstalled `xcbeautify` reports source locations in GitHub annotations. A test that passes on retry produces a warning. The original command sets the exit status.
+
+On failure, expand the last 40 lines in the job log for context. To see the full output, rerun the job with debug logging enabled. Local Fastlane and Xcode commands keep their usual output.
 
 ### Platform Build Commands
 

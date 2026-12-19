@@ -60,4 +60,4 @@ jobs:
       - name: Run tests
         env:
           DESTINATION: ${{ matrix.destination }}
-        run: ruby fastlane/test_runner.rb
+        run: ruby Scripts/ci-log.rb "Xcode ${{ matrix.xcode }} / ${{ matrix.label }} tests" ruby fastlane/test_runner.rb
