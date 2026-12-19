@@ -54,15 +54,13 @@ open class SessionDelegate: NSObject, @unchecked Sendable {
     let onReceiveSessionTaskChallenge = Delegate<SessionTaskChallengeFunc, (URLSession.AuthChallengeDisposition, URLCredential?)>()
 
     func add(
-        _ dataTask: URLSessionDataTask,
+        _ task: SessionDataTask,
         url: URL,
         callback: SessionDataTask.TaskCallback) -> DownloadTask
     {
         lock.lock()
         defer { lock.unlock() }
 
-        // Create a new task if necessary.
-        let task = SessionDataTask(task: dataTask)
         task.onCallbackCancelled.delegate(on: self) { [weak task] (self, value) in
             guard let task = task else { return }
 

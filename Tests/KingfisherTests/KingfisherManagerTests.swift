@@ -2823,7 +2823,7 @@ class KingfisherManagerTests: XCTestCase {
                 cancelledExp.fulfill()
             }
             wait(for: [downloadStarted], timeout: 2)
-            XCTAssertTrue(delegate.waitUntilSessionTaskStarted())
+            wait(for: [heldResponse.requestExpectation()], timeout: 2)
 
             // Without the async cache type check, this request joins the running download synchronously.
             let otherTask = manager.retrieveImage(with: url) { result in

@@ -620,7 +620,7 @@ class ImageDownloaderTests: XCTestCase {
     }
 
     // Hammers all mutating and reading surfaces of `SessionDataTask` concurrently, including the
-    // `started` flag which `resume()` writes while `ImageDownloader.startDownloadTask` reads it
+    // `started` flag which `resume()` updates while other callers read it
     // from other threads. Meaningful mainly under Thread Sanitizer.
     func testSessionDataTaskConcurrentAccessIsThreadSafe() {
         let url = URL(string: "https://example.com/concurrent-access")!
@@ -787,6 +787,44 @@ class ImageDownloaderTests: XCTestCase {
         waitForExpectations(timeout: 3, handler: nil)
     }
     
+    func testJoiningBeforeResumeStartsSharedDownloadOnlyOnce() {
+        let url = URL(string: "https://example.com/join-before-resume.png")!
+        let response = heldStub(url, data: testImageData)
+        final class StartCounter: ImageDownloaderDelegate {
+            let count = LockIsolated(0)
+
+            func imageDownloader(_ downloader: ImageDownloader, willDownloadImageForURL url: URL, with request: URLRequest?) {
+                count.withValue { $0 += 1 }
+            }
+        }
+
+        let delegate = StartCounter()
+        let downloader = self.downloader!
+        downloader.delegate = delegate
+        let completed = expectation(description: "Both subscribers receive the image")
+        completed.expectedFulfillmentCount = 2
+
+        // Join from the first subscriber's start hook, before the downloader resumes the session task.
+        let modifier = AsyncAnyModifier(onDownloadTaskStarted: { first in
+            let second = downloader.downloadImage(with: url) { result in
+                XCTAssertNotNil(result.value)
+                completed.fulfill()
+            }
+            XCTAssertTrue(first?.sessionTask === second.sessionTask)
+            XCTAssertEqual(first?.sessionTask?.started, false)
+        }, modify: { $0 })
+        downloader.downloadImage(with: url, options: [.requestModifier(modifier)]) { result in
+            XCTAssertNotNil(result.value)
+            completed.fulfill()
+        }
+
+        wait(for: [response.requestExpectation()], timeout: 3)
+        response.release()
+        wait(for: [completed], timeout: 3)
+        XCTAssertEqual(response.requestCount, 1)
+        XCTAssertEqual(delegate.count.value, 1)
+    }
+
     func testSharedDownloadRespectsMainProcessingQueue() {
         let url = testURLs[0]
         let stub = heldStub(url, data: testImageData)
@@ -1263,12 +1301,6 @@ final class SessionTaskTrackingDelegate: ImageDownloaderDelegate, @unchecked Sen
         _sessionTask = downloader.sessionDelegate.task(for: url)
         lock.unlock()
         started.fulfill()
-    }
-
-    // `willDownloadImageForURL` is reported right before the session task resumes. A second request for the same URL
-    // joins the download only once the task has started; before that, it goes through the start path again.
-    func waitUntilSessionTaskStarted(timeout: TimeInterval = 3) -> Bool {
-        waitUntil(timeout: timeout) { $0?.started == true }
     }
 
     // The last references go away on the session, processing and cache queues, so poll until the session task is
