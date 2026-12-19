@@ -378,6 +378,34 @@ class ImageBinderTests: XCTestCase {
         binder.cancel()
     }
 
+    @MainActor
+    func testAlternativeInheritsReducedPriorityUntilAppear() async {
+        defer { NetworkStubRegistry.reset() }
+        let original = URL(string: "https://kingfisher.test/\(UUID())")!
+        let alternative = URL(string: "https://kingfisher.test/\(UUID())")!
+        let first = heldStub(original, data: Data(), statusCode: 404)
+        let second = heldStub(alternative, data: testImagePNGData)
+        defer { second.release() }
+
+        let context = KFImage.Context<Image>(source: .network(original))
+        context.options.alternativeSources = [.network(alternative)]
+        context.options.downloadPriority = URLSessionTask.highPriority
+        let binder = KFImage.ImageBinder()
+        binder.start(context: context)
+        await first.waitForRequest()
+        binder.reducePriorityOnDisappear()
+        XCTAssertEqual(binder.downloadTask?.sessionTask?.task.priority, URLSessionTask.lowPriority)
+
+        first.release()
+        await second.waitForRequest()
+        let task = binder.downloadTask?.sessionTask?.task
+        XCTAssertEqual(task?.currentRequest?.url, alternative)
+        XCTAssertEqual(task?.priority, URLSessionTask.lowPriority)
+        binder.restorePriorityOnAppear()
+        XCTAssertEqual(task?.priority, URLSessionTask.highPriority)
+        binder.cancel()
+    }
+
     // A loading replaced by a restart can still start a retry later. Its task must not replace the task of the current
     // loading, or `cancel()` would stop the wrong download.
     @MainActor

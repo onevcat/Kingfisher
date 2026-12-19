@@ -71,6 +71,7 @@ extension KFImage {
 
         var downloadTask: DownloadTask?
         private var loading = false
+        private var isPriorityReduced = false
 
         /// Identifies the current loading. Each `start(context:)` changes it, so a result that arrives after the binder
         /// was restarted (for example, the late cancellation of a loading whose async request modifier was pending)
@@ -162,6 +163,7 @@ extension KFImage {
             }
 
             loading = true
+            isPriorityReduced = false
             loadingGeneration &+= 1
             let generation = loadingGeneration
 
@@ -182,6 +184,9 @@ extension KFImage {
                         CallbackQueueMain.currentOrAsync { [weak self] in
                             guard let self, self.loadingGeneration == generation else { return }
                             self.downloadTask = task
+                            if self.isPriorityReduced {
+                                task?.setPriority(URLSessionTask.lowPriority)
+                            }
                         }
                     },
                     progressiveImageSetter: { [weak self] image in
@@ -291,14 +296,16 @@ extension KFImage {
         
         /// Restores the original download task priority if it is in progress.
         func restorePriorityOnAppear() {
-            guard let downloadTask = downloadTask, loading == true else { return }
-            downloadTask.resetPriority()
+            guard loading else { return }
+            isPriorityReduced = false
+            downloadTask?.resetPriority()
         }
         
         /// Reduce the download task priority if it is in progress.
         func reducePriorityOnDisappear() {
-            guard let downloadTask = downloadTask, loading == true else { return }
-            downloadTask.setPriority(URLSessionTask.lowPriority)
+            guard loading else { return }
+            isPriorityReduced = true
+            downloadTask?.setPriority(URLSessionTask.lowPriority)
         }
     }
 }
