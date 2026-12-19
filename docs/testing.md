@@ -86,12 +86,22 @@ bundle exec fastlane test destination:"platform=iOS Simulator,name=iPhone 15"
 bundle exec fastlane test destination:"platform=macOS"
 bundle exec fastlane test destination:"platform=tvOS Simulator,name=Apple TV"
 
-# CI-specific test command (used in continuous integration)
+# Use Fastlane with a destination from the environment
 DESTINATION="platform=iOS Simulator,name=iPhone 15,OS=17.5" bundle exec fastlane test_ci
 
 # Build only (for watchOS where full testing isn't supported)
 bundle exec fastlane build destination:"platform=watchOS Simulator,name=Apple Watch Series 9 (41mm)"
 ```
+
+### Running the CI test command
+
+Select the Xcode version with `DEVELOPER_DIR` or use the active Xcode. From the repository root, run the following command with the system Ruby. It does not need Bundler.
+
+```bash
+DESTINATION="platform=iOS Simulator,name=iPhone 17,OS=27.2" ruby fastlane/test_runner.rb
+```
+
+The runner resolves the simulator by ID and calls `xcodebuild test` on the framework project. It retries failed tests up to twice. If the runner hangs before it connects and no test passes, it reboots the simulator and retries the launch once. Local Fastlane runs share the same recovery code and keep the simulator booted between runs.
 
 ### Using Xcode
 
@@ -126,11 +136,11 @@ Tests/
 **Xcode Scheme**: `Kingfisher.xcscheme`
 - Configured for testing on all supported platforms
 - Includes code coverage collection
-- Uses parallel testing when available
+- Runs tests in random order. Tests in one process share the stub registry and the expiration clock.
 
 **Fastlane Configuration**: `fastlane/Fastfile`
 - `tests` lane: Runs tests on all platforms
-- `test_ci` lane: CI-specific testing with environment-based destination
+- `test_ci` lane: Run Fastlane with a destination from the environment
 - `test` lane: Core test execution with scan action
 - `build` lane: Build-only verification (used for watchOS)
 
@@ -168,6 +178,8 @@ Do not wait for a fixed time. A fixed delay is too short on a busy CI machine an
 - `heldStub()` keeps requests open until `release()`. No thread is blocked while a request is held, and a request that is cancelled while held never gets the response.
 - To act after a request reached the network, wait for it: `await stub.waitForRequest()` or `wait(for: [stub.requestExpectation()])`.
 - To check that a cancellation stopped the network request, wait for `stub.waitForStoppedRequest()` or `stub.stoppedRequestExpectation()`.
+- For a shared download, the first network request does not tell you whether all callers have subscribed. Use `DownloadStartObserver` to count subscriptions before you release the response.
+- For a callback provider, wait for `HeldImageDataProvider.started` and then call `finish(_:)` to deliver the result. You can cancel the task before delivery to test a late callback.
 - Stubs are removed after each test. `clearStubs(afterCancelling:)` in `tearDown` also cancels the downloads of the test.
 
 ### Cache Expiration

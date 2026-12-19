@@ -20,6 +20,7 @@ Kingfisher uses Swift Package Manager for distribution and Fastlane for test, bu
 ├── Gemfile                         # Ruby dependencies for Fastlane
 ├── fastlane/
 │   ├── Fastfile                    # Fastlane automation workflows
+│   ├── test_runner.rb              # Simulator startup and test execution
 │   └── actions/                    # Custom Fastlane actions
 └── .github/workflows/
     ├── build.yaml                  # CI build workflow
@@ -117,9 +118,12 @@ From `Package.swift`:
 
 ### CI Test Matrix
 
-From `.github/workflows/test.yaml`:
-- **Destinations**: macOS, iOS Simulator, tvOS Simulator, watchOS Simulator
-- **Xcode Versions**: The newest Xcode 26 and the newest Xcode 27 run tests; older versions are build-only in `.github/workflows/build.yaml`. See the workflow files for the current matrix
+- [test.yaml](../.github/workflows/test.yaml) runs the full XCTest suite on macOS, iOS, and tvOS with the latest supported Xcode 26 and 27 releases.
+- [build.yaml](../.github/workflows/build.yaml) builds watchOS with those releases and checks all four platforms with older toolchains. Each compatibility job builds two destinations in one Xcode invocation. A separate job builds the Swift package and checks the privacy manifest in a consumer app.
+
+The [Xcode setup action](../.github/actions/setup-xcode/action.yml) selects the toolchain for the job. It caches only `CompilationCache.noindex` for that Xcode version and target. Xcode checks the compiler inputs on each build. A cache hit in Actions means the archive was restored. Check `CompilationCacheMetrics` in the build log for the number of tasks Xcode reused.
+
+To measure a cold build, use a new `DERIVED_DATA_PATH`. To simulate a hosted cache hit, keep only its `CompilationCache.noindex` directory and use the same path on the next run. A normal local rerun can also reuse the build products.
 
 ### Platform Build Commands
 
@@ -154,8 +158,8 @@ Available lanes in `fastlane/Fastfile`:
 | `tests` | Run tests on all platforms | None |
 | `test` | Run tests on specific platform | `destination` |
 | `build` | Build for specific platform | `destination` |
-| `test_ci` | CI test lane (builds watchOS) | Uses `ENV["DESTINATION"]` |
-| `build_ci` | CI build lane | Uses `ENV["DESTINATION"]` |
+| `test_ci` | Run Fastlane tests with an environment destination (build watchOS) | Uses `ENV["DESTINATION"]` |
+| `build_ci` | Run a Fastlane build with an environment destination | Uses `ENV["DESTINATION"]` |
 | `lint` | Lint the Swift package | None |
 | `release` | Full release workflow | `version`, `skip_tests` (optional) |
 | `xcframework` | Build XCFramework | `version`, `swift_version`, `xcode_version` |

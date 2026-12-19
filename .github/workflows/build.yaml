@@ -11,6 +11,9 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -32,108 +35,40 @@ jobs:
         run: bundle exec ruby Scripts/verify-spm-consumer.rb
 
   build-framework:
-    name: build (Xcode ${{ matrix.xcode }}, ${{ matrix.label }})
+    name: build (Xcode ${{ matrix.xcode }}, ${{ matrix.platforms }})
     runs-on: ${{ matrix.runner }}
     strategy:
+      # Leave room for long simulator tests when five macOS runners are available.
+      max-parallel: 3
       fail-fast: false
       matrix:
+        # Build two destinations per runner. Keep both simulator architectures.
+        xcode: ['26.0.1', '26.5', '27.0', '27.1']
+        platforms: ['macOS + iOS', 'tvOS + watchOS']
         include:
-          - xcode: '26.0.1'
-            runner: macos-26
-            destination: 'platform=macOS'
-            label: 'macOS'
-            cache-key: xcode-26.0.1-macos
-          - xcode: '26.0.1'
-            runner: macos-26
-            sdk: iphonesimulator
-            label: 'iOS Simulator'
-            cache-key: xcode-26.0.1-ios
-          - xcode: '26.0.1'
-            runner: macos-26
-            sdk: appletvsimulator
-            label: 'tvOS Simulator'
-            cache-key: xcode-26.0.1-tvos
-          - xcode: '26.0.1'
-            runner: macos-26
-            sdk: watchsimulator
-            label: 'watchOS Simulator'
-            cache-key: xcode-26.0.1-watchos
-
-          - xcode: '26.5'
-            runner: macos-26
-            destination: 'platform=macOS'
-            label: 'macOS'
-            cache-key: xcode-26.5-macos
-          - xcode: '26.5'
-            runner: macos-26
-            sdk: iphonesimulator
-            label: 'iOS Simulator'
-            cache-key: xcode-26.5-ios
-          - xcode: '26.5'
-            runner: macos-26
-            sdk: appletvsimulator
-            label: 'tvOS Simulator'
-            cache-key: xcode-26.5-tvos
-          - xcode: '26.5'
-            runner: macos-26
-            sdk: watchsimulator
-            label: 'watchOS Simulator'
-            cache-key: xcode-26.5-watchos
-
-          - xcode: '27.0'
-            runner: xcode-27
-            destination: 'platform=macOS'
-            label: 'macOS'
-            cache-key: xcode-27.0-macos
-          - xcode: '27.0'
-            runner: xcode-27
-            sdk: iphonesimulator
-            label: 'iOS Simulator'
-            cache-key: xcode-27.0-ios
-          - xcode: '27.0'
-            runner: xcode-27
-            sdk: appletvsimulator
-            label: 'tvOS Simulator'
-            cache-key: xcode-27.0-tvos
-          - xcode: '27.0'
-            runner: xcode-27
-            sdk: watchsimulator
-            label: 'watchOS Simulator'
-            cache-key: xcode-27.0-watchos
-
-          - xcode: '27.1'
-            runner: xcode-27
-            destination: 'platform=macOS'
-            label: 'macOS'
-            cache-key: xcode-27.1-macos
-          - xcode: '27.1'
-            runner: xcode-27
-            sdk: iphonesimulator
-            label: 'iOS Simulator'
-            cache-key: xcode-27.1-ios
-          - xcode: '27.1'
-            runner: xcode-27
-            sdk: appletvsimulator
-            label: 'tvOS Simulator'
-            cache-key: xcode-27.1-tvos
-          - xcode: '27.1'
-            runner: xcode-27
-            sdk: watchsimulator
-            label: 'watchOS Simulator'
-            cache-key: xcode-27.1-watchos
+          - { xcode: '26.0.1', runner: macos-26 }
+          - { xcode: '26.5', runner: macos-26 }
+          - { xcode: '27.0', runner: xcode-27 }
+          - { xcode: '27.1', runner: xcode-27 }
+          # The other three platforms run the test suite on these versions.
+          - { xcode: '26.6', runner: macos-26, platforms: 'watchOS' }
+          - { xcode: '27.2', runner: xcode-27, platforms: 'watchOS' }
     steps:
       - uses: actions/checkout@v6
-      - name: Setup Ruby
-        uses: ruby/setup-ruby@v1
+      - uses: ./.github/actions/setup-xcode
         with:
-          ruby-version: .ruby-version
-          bundler-cache: true
+          version: ${{ matrix.xcode }}
+          target: build-${{ matrix.platforms }}
       - name: Build framework
         env:
-          DESTINATION: ${{ matrix.destination }}
-          SDK: ${{ matrix.sdk }}
-          DERIVED_DATA_PATH: build/DerivedData/${{ matrix.cache-key }}
-          XCODE_VERSION: ${{ matrix.xcode }}
-          FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: '60'
-          FASTLANE_XCODEBUILD_SETTINGS_RETRIES: '4'
-        run: bundle exec fastlane build_ci
+          PLATFORMS: ${{ matrix.platforms }}
+        run: |
+          case "$PLATFORMS" in
+            'macOS + iOS') destinations=(-destination 'platform=macOS' -destination 'generic/platform=iOS Simulator') ;;
+            'tvOS + watchOS') destinations=(-destination 'generic/platform=tvOS Simulator' -destination 'generic/platform=watchOS Simulator') ;;
+            'watchOS') destinations=(-destination 'generic/platform=watchOS Simulator') ;;
+            *) exit 1 ;;
+          esac
+          xcodebuild -project Kingfisher.xcodeproj -scheme Kingfisher -configuration Debug \
+            -derivedDataPath build/DerivedData "${destinations[@]}" \
+            COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES build
