@@ -2646,14 +2646,8 @@ class KingfisherManagerTests: XCTestCase {
     }
 
     func testRetrieveImageWithAsyncCacheTypeCheckCancelsProviderBackedShell() {
-        let providerStarted = expectation(description: "\(#function) provider started")
         let completionExp = expectation(description: "\(#function) completion")
-
-        let provider = AsyncCacheTypeCheckProvider(
-            cacheKey: "provider-\(UUID().uuidString)",
-            payload: testImageData,
-            onStart: { providerStarted.fulfill() }
-        )
+        let provider = CancellableImageDataProvider()
 
         let task = manager.retrieveImage(with: .provider(provider), options: [.asyncCacheTypeCheck]) { result in
             switch result {
@@ -2670,9 +2664,9 @@ class KingfisherManagerTests: XCTestCase {
         }
 
         XCTAssertNotNil(task, "asyncCacheTypeCheck should still return a cancellable shell for provider sources.")
-        wait(for: [providerStarted], timeout: 2)
+        wait(for: [provider.started], timeout: 2)
         task?.cancel()
-        wait(for: [completionExp], timeout: 2)
+        wait(for: [provider.cancelled, completionExp], timeout: 2)
     }
 
     func testRetrieveImageWithAsyncCacheTypeCheckCancelsAsyncRequestModifierShell() {
@@ -3385,24 +3379,6 @@ final class SimpleProcessor: ImageProcessor, @unchecked Sendable {
             image?.creatingOptions = creatingOptions
             return image
         }
-    }
-}
-
-private final class AsyncCacheTypeCheckProvider: ImageDataProvider, @unchecked Sendable {
-    let cacheKey: String
-    private let payload: Data
-    private let onStart: @Sendable () -> Void
-
-    init(cacheKey: String, payload: Data, onStart: @escaping @Sendable () -> Void) {
-        self.cacheKey = cacheKey
-        self.payload = payload
-        self.onStart = onStart
-    }
-
-    func data() async throws -> Data {
-        onStart()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
-        return payload
     }
 }
 

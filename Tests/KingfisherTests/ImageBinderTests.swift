@@ -31,43 +31,15 @@ import UIKit
 import XCTest
 @testable import Kingfisher
 
-private enum DelayedImageDataProviderError: Error, Sendable {
+private enum ImageDataProviderTestError: Error, Sendable {
     case expected
-}
-
-private final class DelayedImageDataProvider: ImageDataProvider, @unchecked Sendable {
-    let cacheKey = "com.onevcat.KingfisherTests.ImageBinder.\(UUID().uuidString)"
-    private let result: Result<Data, DelayedImageDataProviderError>
-    private let onResultProvided: @Sendable () -> Void
-
-    init(
-        result: Result<Data, DelayedImageDataProviderError>,
-        onResultProvided: @escaping @Sendable () -> Void
-    ) {
-        self.result = result
-        self.onResultProvided = onResultProvided
-    }
-
-    func data(handler: @escaping @Sendable (Result<Data, any Error>) -> Void) {
-        let result = result
-        let onResultProvided = onResultProvided
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            onResultProvided()
-            switch result {
-            case .success(let data):
-                handler(.success(data))
-            case .failure(let error):
-                handler(.failure(error))
-            }
-        }
-    }
 }
 
 private struct FailingImageDataProvider: ImageDataProvider {
     let cacheKey = "com.onevcat.KingfisherTests.ImageBinder.failing.\(UUID().uuidString)"
 
     func data(handler: @escaping @Sendable (Result<Data, any Error>) -> Void) {
-        handler(.failure(DelayedImageDataProviderError.expected))
+        handler(.failure(ImageDataProviderTestError.expected))
     }
 }
 
@@ -146,11 +118,7 @@ class ImageBinderTests: XCTestCase {
 
     @MainActor
     func testBinderNotRetainedByInFlightDataProvider() async {
-        let dataProvided = expectation(description: "Data provider finishes")
-        let provider = DelayedImageDataProvider(
-            result: .success(testImagePNGData),
-            onResultProvided: { dataProvided.fulfill() }
-        )
+        let provider = HeldImageDataProvider()
         let context = KFImage.Context<Image>(source: .provider(provider))
 
         weak var weakBinder: KFImage.ImageBinder?
@@ -162,16 +130,14 @@ class ImageBinderTests: XCTestCase {
 
         XCTAssertNil(weakBinder, "A binder should be released while its image retrieval is still in flight.")
 
-        await fulfillment(of: [dataProvided], timeout: 1)
+        await fulfillment(of: [provider.started], timeout: 3)
+        provider.finish(.success(testImagePNGData))
     }
 
     @MainActor
     func testReleasedBinderForwardsSuccess() async {
         let resultReceived = expectation(description: "Success is forwarded")
-        let provider = DelayedImageDataProvider(
-            result: .success(testImagePNGData),
-            onResultProvided: {}
-        )
+        let provider = HeldImageDataProvider()
         let context = KFImage.Context<Image>(source: .provider(provider))
         context.onSuccessDelegate.delegate(on: self) { _, result in
             XCTAssertNotNil(result.image)
@@ -187,16 +153,15 @@ class ImageBinderTests: XCTestCase {
 
         XCTAssertNil(weakBinder, "A binder should be released while its image retrieval is still in flight.")
 
-        await fulfillment(of: [resultReceived], timeout: 1)
+        await fulfillment(of: [provider.started], timeout: 3)
+        provider.finish(.success(testImagePNGData))
+        await fulfillment(of: [resultReceived], timeout: 3)
     }
 
     @MainActor
     func testReleasedBinderForwardsFailure() async {
         let resultReceived = expectation(description: "Failure is forwarded")
-        let provider = DelayedImageDataProvider(
-            result: .failure(.expected),
-            onResultProvided: {}
-        )
+        let provider = HeldImageDataProvider()
         let context = KFImage.Context<Image>(source: .provider(provider))
         context.onFailureDelegate.delegate(on: self) { _, _ in
             resultReceived.fulfill()
@@ -211,7 +176,9 @@ class ImageBinderTests: XCTestCase {
 
         XCTAssertNil(weakBinder, "A binder should be released while its image retrieval is still in flight.")
 
-        await fulfillment(of: [resultReceived], timeout: 1)
+        await fulfillment(of: [provider.started], timeout: 3)
+        provider.finish(.failure(ImageDataProviderTestError.expected))
+        await fulfillment(of: [resultReceived], timeout: 3)
     }
 
     // A retry starts a new download task. `cancel()` has to reach that task, not the first one that already failed.
