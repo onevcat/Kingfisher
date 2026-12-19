@@ -476,7 +476,7 @@ public enum DiskStorage {
             if config.sizeLimit == 0 { return [] } // Back compatible. 0 means no limit.
 
             var size = try totalSize()
-            if size < config.sizeLimit { return [] }
+            if size <= config.sizeLimit { return [] }
 
             let propertyKeys: [URLResourceKey] = [
                 .isDirectoryKey,
