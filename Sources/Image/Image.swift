@@ -522,10 +522,7 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxDimensionInPixels
         ]
-        #if os(watchOS)
-        // An image is not shown as HDR on watchOS.
-        let prefersHighDynamicRange = false
-        #endif
+        let prefersHighDynamicRange = prefersHighDynamicRange && showsHighDynamicRange
         var thumbnail: CGImage?
         // Only data with a gain map needs the request. Other HDR images get an HDR thumbnail anyway.
         if prefersHighDynamicRange, imageSource.containsGainMap {
