@@ -238,7 +238,7 @@ class ImageDownloaderTests: XCTestCase {
 
     func testDownloadWithAsyncModifyingRequestCancelsImmediately() {
         let exp = expectation(description: #function)
-        let url = testURLs[0]
+        let url = URL(string: "https://example.com/\(#function)-\(UUID()).png")!
         stub(url, data: testImageData)
 
         let requestHeld = expectation(description: "The request waits in the request modifier")
@@ -468,11 +468,9 @@ class ImageDownloaderTests: XCTestCase {
         }
         
         XCTAssertTrue(task.isInitialized)
+        wait(for: [stub.requestExpectation()], timeout: 3)
         task.cancel()
-
-        stub.release()
-        
-        waitForExpectations(timeout: 3, handler: nil)
+        wait(for: [exp, stub.stoppedRequestExpectation()], timeout: 3)
     }
     
     func testCancelDownloadTaskAsync() async throws {
@@ -699,7 +697,7 @@ class ImageDownloaderTests: XCTestCase {
     
     // https://github.com/onevcat/Kingfisher/issues/2662
     func testAppendToTaskRemovedByCancellingFails() throws {
-        let url = testURLs[0]
+        let url = URL(string: "https://example.com/\(#function)-\(UUID()).png")!
         _ = heldStub(url, data: testImageData)
 
         let downloadTask = downloader.downloadImage(with: url) { _ in }
@@ -826,7 +824,7 @@ class ImageDownloaderTests: XCTestCase {
     }
 
     func testSharedDownloadRespectsMainProcessingQueue() {
-        let url = testURLs[0]
+        let url = URL(string: "https://example.com/\(#function)-\(UUID()).png")!
         let stub = heldStub(url, data: testImageData)
         let completed = expectation(description: #function)
         completed.expectedFulfillmentCount = 2
@@ -851,7 +849,7 @@ class ImageDownloaderTests: XCTestCase {
     }
 
     func testSharedDownloadReusesProcessingOnlyOnTheSameQueue() {
-        let url = testURLs[0]
+        let url = URL(string: "https://example.com/\(#function)-\(UUID()).png")!
         let stub = heldStub(url, data: testImageData)
         let completed = expectation(description: #function)
         completed.expectedFulfillmentCount = 3

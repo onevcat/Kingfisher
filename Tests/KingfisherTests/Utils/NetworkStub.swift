@@ -194,18 +194,19 @@ final class NetworkStub: @unchecked Sendable {
 /// run one at a time in a process. Call `reset()` in `tearDown` so stubs of one test do not leak into the next one.
 enum NetworkStubRegistry {
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var stubs: [NetworkStub] = []
+    nonisolated(unsafe) private static var stubs: [URL: [NetworkStub]] = [:]
 
     static func add(_ stub: NetworkStub) {
         lock.withLock {
             // A new stub for the same URL replaces the earlier one.
-            stubs.removeAll { $0.url == stub.url && $0.requiredHeaders == stub.requiredHeaders }
-            stubs.append(stub)
+            stubs[stub.url]?.removeAll { $0.requiredHeaders == stub.requiredHeaders }
+            stubs[stub.url, default: []].append(stub)
         }
     }
 
     static func stub(for request: URLRequest) -> NetworkStub? {
-        lock.withLock { stubs.last { $0.matches(request) } }
+        guard let url = request.url else { return nil }
+        return lock.withLock { stubs[url]?.last { $0.matches(request) } }
     }
 
     /// Removes all stubs. Requests that are still held stay open until `URLSession` stops them.

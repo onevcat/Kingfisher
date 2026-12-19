@@ -306,15 +306,8 @@ class ImageBinderTests: XCTestCase {
     func testCancelOneBinderKeepsSharedRetriedDownloadForOther() async {
         defer { NetworkStubRegistry.reset() }
         let url = URL(string: "https://example.com/binder-shared-retry-\(UUID().uuidString).png")!
-        stub(url, errorCode: 404)
-        let retriedStub = LockIsolated<NetworkStub?>(nil)
-        let delayRetry = DelayRetryStrategy(maxRetryCount: 3, retryInterval: .seconds(0))
-        let retry = RecordingRetryStrategy { context, retryHandler in
-            if retriedStub.value == nil {
-                retriedStub.setValue(heldStub(url, data: testImagePNGData))
-            }
-            delayRetry.retry(context: context, retryHandler: retryHandler)
-        }
+        let initial = heldStub(url, data: Data(), statusCode: 404)
+        let retry = DelayRetryStrategy(maxRetryCount: 1, retryInterval: .seconds(0))
 
         let cancelledContext = KFImage.Context<Image>(source: .network(url))
         cancelledContext.options.retryStrategy = retry
@@ -332,15 +325,24 @@ class ImageBinderTests: XCTestCase {
         let keptBinder = KFImage.ImageBinder()
         cancelledBinder.start(context: cancelledContext)
         keptBinder.start(context: keptContext)
-        let retried = expectation(description: "Both binders wait for the retried request")
-        poll(until: { retry.errors.count == 2 && retriedStub.value?.requestCount == 1 }) { retried.fulfill() }
-        await fulfillment(of: [retried], timeout: 3)
+        await initial.waitForRequest()
+        XCTAssertEqual(cancelledBinder.downloadTask?.sessionTask?.callbacks.count, 2)
+
+        let retried = heldStub(url, data: testImagePNGData)
+        initial.release()
+        await retried.waitForRequest()
+        let joined = expectation(description: "Both binders joined the retry")
+        poll(until: { KingfisherManager.shared.downloader.sessionDelegate.task(for: url)?.callbacks.count == 2 }) {
+            joined.fulfill()
+        }
+        await fulfillment(of: [joined], timeout: 3)
 
         cancelledBinder.cancel()
         await fulfillment(of: [cancelled], timeout: 3)
-        XCTAssertEqual(retriedStub.value?.stoppedRequestCount, 0)
+        XCTAssertEqual(retried.stoppedRequestCount, 0)
+        XCTAssertEqual(retried.requestCount, 1)
 
-        retriedStub.value?.release()
+        retried.release()
         await fulfillment(of: [kept], timeout: 3)
         XCTAssertNotNil(keptBinder.loadedImage)
     }
