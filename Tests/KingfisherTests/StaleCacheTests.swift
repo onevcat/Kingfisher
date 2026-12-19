@@ -283,8 +283,8 @@ class RetryStrategyStaleCacheTests: XCTestCase {
                 completionHandler: { result in
                     completionCount.withValue { $0 += 1 }
 
-                    // Give a moment for any spurious extra calls.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    // Check after the pending completion callbacks on the main queue.
+                    DispatchQueue.main.async {
                         XCTAssertEqual(completionCount.value, 1, "Completion must be called exactly once")
                         XCTAssertEqual(counter.retryCount, 0, "Retry must not be triggered")
                         exp.fulfill()
@@ -354,18 +354,9 @@ class KingfisherManagerStaleCacheTests: XCTestCase {
                         XCTFail("Stale task should not succeed via alternative source. Got image from: \(value.source)")
                     }
 
-                    // Verify at the request level that the alternative URL was never hit.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                        XCTAssertFalse(
-                            recorder.requestedURLs.contains(alternativeURL),
-                            "Alternative source URL must not be requested for stale tasks"
-                        )
-                        XCTAssertTrue(
-                            recorder.requestedURLs.isEmpty,
-                            "No network requests should be made for stale disk-cached tasks"
-                        )
-                        exp.fulfill()
-                    }
+                    // The request modifier records each attempt synchronously before the final result.
+                    XCTAssertTrue(recorder.requestedURLs.isEmpty, "Unexpected requests: \(recorder.requestedURLs)")
+                    exp.fulfill()
                 }
             )
         }
@@ -619,64 +610,37 @@ class ImageViewExtensionStaleCacheTests: XCTestCase, @unchecked Sendable {
     /// Same dual-setImage scenario. Verify that each completion handler is called
     /// exactly once: first with `.notCurrentSourceTask`, second with `.success`.
     @MainActor func testSettingTwoDiskCachedImagesOnSameViewCallsEachCompletionExactlyOnce() {
-        let exp = expectation(description: #function)
         let url1 = testURLs[0]
         let url2 = testURLs[1]
-
         let cache = KingfisherManager.shared.cache
-        let group = DispatchGroup()
-
-        group.enter()
-        cache.store(testImage, original: testImageData, forKey: url1.cacheKey, toDisk: true) { _ in
-            group.leave()
-        }
-        group.enter()
-        cache.store(testImage, original: testImageData, forKey: url2.cacheKey, toDisk: true) { _ in
-            group.leave()
-        }
-
-        group.notify(queue: .main) {
-            cache.clearMemoryCache()
-
-            let completion1Count = LockIsolated(0)
-            let completion2Count = LockIsolated(0)
-            let completion1IsError = LockIsolated(false)
-            let completion2IsSuccess = LockIsolated(false)
-
-            let completionGroup = DispatchGroup()
-
-            completionGroup.enter()
-            self.imageView.kf.setImage(with: url1) { result in
-                completion1Count.withValue { $0 += 1 }
-                if case .failure(let error) = result,
-                   case .imageSettingError(reason: .notCurrentSourceTask) = error {
-                    completion1IsError.setValue(true)
-                }
-                completionGroup.leave()
-            }
-
-            completionGroup.enter()
-            self.imageView.kf.setImage(with: url2) { result in
-                completion2Count.withValue { $0 += 1 }
-                if case .success = result {
-                    completion2IsSuccess.setValue(true)
-                }
-                completionGroup.leave()
-            }
-
-            completionGroup.notify(queue: .main) {
-                // Allow time for any spurious extra callbacks.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    XCTAssertEqual(completion1Count.value, 1, "First completion must be called exactly once")
-                    XCTAssertEqual(completion2Count.value, 1, "Second completion must be called exactly once")
-                    XCTAssertTrue(completion1IsError.value, "First completion should be .notCurrentSourceTask")
-                    XCTAssertTrue(completion2IsSuccess.value, "Second completion should be .success")
-                    exp.fulfill()
-                }
+        let stored = expectation(description: "Cached both images")
+        stored.expectedFulfillmentCount = 2
+        for url in [url1, url2] {
+            cache.store(testImage, original: testImageData, forKey: url.cacheKey, toDisk: true) { _ in
+                stored.fulfill()
             }
         }
-        waitForExpectations(timeout: 5, handler: nil)
+        wait(for: [stored], timeout: 5)
+        cache.clearMemoryCache()
+
+        // A separate expectation for each callback reports duplicates instead of unbalancing a dispatch group.
+        let first = expectation(description: "The first request is stale")
+        let second = expectation(description: "The second request succeeds")
+        imageView.kf.setImage(with: url1) { result in
+            guard case .failure(.imageSettingError(reason: .notCurrentSourceTask)) = result else {
+                XCTFail("Expected a superseded request, got \(result)")
+                first.fulfill()
+                return
+            }
+            first.fulfill()
+        }
+        imageView.kf.setImage(with: url2) { result in
+            XCTAssertNotNil(try? result.get())
+            second.fulfill()
+        }
+        wait(for: [first, second], timeout: 5)
     }
+
     // MARK: - Test 13: cancelDownloadTask cancels disk cache retrieval
 
     /// When `cancelDownloadTask()` is called on a view whose current request is

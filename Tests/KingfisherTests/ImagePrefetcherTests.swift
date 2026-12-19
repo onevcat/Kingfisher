@@ -448,7 +448,7 @@ class ImagePrefetcherTests: XCTestCase {
         wait(for: [completed, exited], timeout: 3)
         XCTAssertEqual(cancellations.value, 2)
         let settled = expectation(description: "Queued callbacks drained")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { settled.fulfill() }
+        DispatchQueue.main.async { settled.fulfill() }
         wait(for: [settled], timeout: 1)
         XCTAssertEqual(callbacks.value, 1)
     }

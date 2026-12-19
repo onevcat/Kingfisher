@@ -1798,10 +1798,9 @@ class KingfisherManagerTests: XCTestCase {
             XCTAssertEqual(count, 1, "Callback should not be invoked again.")
             XCTAssertNotNil(result.value?.image)
 
+            XCTAssertEqual(task.value?.sessionTask?.containsCallbacks, false)
             task.value?.cancel()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                exp.fulfill()
-            }
+            DispatchQueue.main.async { exp.fulfill() }
         }
 
         task.setValue(t)

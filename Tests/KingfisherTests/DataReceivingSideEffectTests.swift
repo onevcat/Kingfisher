@@ -323,40 +323,38 @@ class DataReceivingSideEffectTests: XCTestCase {
 
         // Holds the partial image until the retrieving completes, so that the progressive update always arrives late.
         let processor = PartialDataHoldingProcessor(fullDataCount: data.count)
+        let queue = DispatchQueue(label: #function, attributes: .concurrent)
         let progressive = ImageProgressive(isBlur: false, isFastestScan: true, scanInterval: 0)
         let options = KingfisherParsedOptionsInfo([
             .progressiveJPEG(progressive),
             .processor(processor),
-            .processingQueue(.dispatch(DispatchQueue(label: #function, attributes: .concurrent))),
+            .processingQueue(.dispatch(queue)),
             // This handler runs after the progressive provider has queued its update on the main queue. Waiting for the
             // main queue here keeps the download from completing and removing its callbacks before that update reads
             // them, so the partial image is always decoded.
             .onDataReceived { _, _ in DispatchQueue.main.sync {} }
         ])
 
-        let completed = LockIsolated(false)
-        let lateUpdate = expectation(description: "progressive image set after completion")
-        lateUpdate.isInverted = true
-        let exp = expectation(description: #function)
+        let completed = expectation(description: "Retrieved the full image")
+        let drained = expectation(description: "Processed the late scan")
 
-        manager.retrieveImage(
+        _ = manager.retrieveImage(
             with: .network(url),
             options: options,
-            progressiveImageSetter: { _ in
-                if completed.value { lateUpdate.fulfill() }
-            },
+            progressiveImageSetter: { _ in XCTFail("The late scan replaced the full image") },
             completionHandler: { result in
                 XCTAssertNotNil(try? result.get())
-                completed.setValue(true)
-                processor.releasePartialData()
-                exp.fulfill()
+                completed.fulfill()
             }
         )
-        wait(for: [exp], timeout: 3)
-        // Nothing reports that a dropped update is done, so give the released partial image a short window to reach
-        // the setter.
-        wait(for: [lateUpdate], timeout: 0.5)
-        XCTAssertTrue(processor.heldPartialData, "The partial image was never decoded, so nothing was tested.")
+        wait(for: [processor.partialDataReceived, completed], timeout: 3)
+        processor.releasePartialData()
+
+        // The decoder schedules its update on the main queue before the processing block returns.
+        queue.async(flags: .barrier) {
+            DispatchQueue.main.async { drained.fulfill() }
+        }
+        wait(for: [drained], timeout: 3)
     }
 
     func testProgressiveJPEGKeepsUpdatingAfterUpdateWithoutCallbacks() {
@@ -404,9 +402,7 @@ final class PartialDataHoldingProcessor: ImageProcessor, @unchecked Sendable {
     let identifier = "com.onevcat.KingfisherTests.PartialDataHoldingProcessor"
     private let fullDataCount: Int
     private let partialDataGate = DispatchGroup()
-    private let _heldPartialData = LockIsolated(false)
-
-    var heldPartialData: Bool { _heldPartialData.value }
+    let partialDataReceived = XCTestExpectation(description: "Processing a partial image")
 
     init(fullDataCount: Int) {
         self.fullDataCount = fullDataCount
@@ -419,8 +415,8 @@ final class PartialDataHoldingProcessor: ImageProcessor, @unchecked Sendable {
 
     func process(item: ImageProcessItem, options: KingfisherParsedOptionsInfo) -> KFCrossPlatformImage? {
         if case .data(let data) = item, data.count < fullDataCount {
-            _heldPartialData.setValue(true)
-            _ = partialDataGate.wait(timeout: .now() + 3)
+            partialDataReceived.fulfill()
+            XCTAssertEqual(partialDataGate.wait(timeout: .now() + 5), .success)
         }
         return DefaultImageProcessor.default.process(item: item, options: options)
     }
