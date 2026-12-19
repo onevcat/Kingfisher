@@ -36,25 +36,24 @@ jobs:
 
   build-framework:
     name: build (Xcode ${{ matrix.xcode }}, ${{ matrix.platforms.name }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ startsWith(matrix.xcode, '26.') && 'macos-26' || 'xcode-27' }}
     strategy:
       # Leave room for long simulator tests when five macOS runners are available.
       max-parallel: 3
       fail-fast: false
       matrix:
-        # Build two SDKs per runner. Keep both simulator architectures.
-        xcode: ['26.0.1', '26.5', '27.0', '27.1']
+        # Check the oldest supported Xcode on each runner. Add intermediate versions on master.
+        xcode: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+              && '["26.0.1", "27.0"]'
+              || '["26.0.1", "26.5", "27.0", "27.1"]') }}
         platforms:
           - { name: 'macOS + iOS', sdks: 'macosx iphonesimulator' }
           - { name: 'tvOS + watchOS', sdks: 'appletvsimulator watchsimulator' }
         include:
-          - { xcode: '26.0.1', runner: macos-26 }
-          - { xcode: '26.5', runner: macos-26 }
-          - { xcode: '27.0', runner: xcode-27 }
-          - { xcode: '27.1', runner: xcode-27 }
           # The other three platforms run the test suite on these versions.
-          - { xcode: '26.6', runner: macos-26, platforms: { name: watchOS, sdks: watchsimulator } }
-          - { xcode: '27.2', runner: xcode-27, platforms: { name: watchOS, sdks: watchsimulator } }
+          - { xcode: '26.6', platforms: { name: watchOS, sdks: watchsimulator } }
+          - { xcode: '27.3', platforms: { name: watchOS, sdks: watchsimulator } }
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-xcode

@@ -27,7 +27,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - xcode: '27.2'
+          - xcode: '27.3'
             runner: xcode-27
             destination: 'platform=iOS Simulator,name=iPhone 17,OS=27.2'
             label: 'iOS 27.2'
@@ -35,7 +35,7 @@ jobs:
             runner: macos-26
             destination: 'platform=iOS Simulator,name=iPhone 17,OS=26.5'
             label: 'iOS 26.5'
-          - xcode: '27.2'
+          - xcode: '27.3'
             runner: xcode-27
             destination: 'platform=tvOS Simulator,name=Apple TV 4K (4th generation),OS=27.2'
             label: 'tvOS 27.2'
@@ -43,7 +43,7 @@ jobs:
             runner: macos-26
             destination: 'platform=tvOS Simulator,name=Apple TV 4K (3rd generation),OS=26.5'
             label: 'tvOS 26.5'
-          - xcode: '27.2'
+          - xcode: '27.3'
             runner: xcode-27
             destination: 'platform=macOS'
             label: 'macOS'

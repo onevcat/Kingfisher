@@ -15,8 +15,9 @@ runs:
       env:
         XCODE_VERSION: ${{ inputs.version }}
       run: |
-        xcode=$(xcodes installed "$XCODE_VERSION")
-        echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+        developer_dir="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+        test -x "$developer_dir/usr/bin/xcodebuild"
+        echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
     # Xcode validates each compiler input. Never restore products, the build database, or test results.
     - uses: actions/cache@v5
       with:

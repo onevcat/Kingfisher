@@ -118,8 +118,14 @@ From `Package.swift`:
 
 ### CI Test Matrix
 
-- [test.yaml](../.github/workflows/test.yaml) runs the full XCTest suite on macOS, iOS, and tvOS with the latest supported Xcode 26 and 27 releases.
-- [build.yaml](../.github/workflows/build.yaml) builds watchOS with those releases and checks all four platforms with older toolchains. Each compatibility job builds the framework for two SDKs on the same runner. Building the target directly also works when the matching simulator runtime is missing. A separate job builds the Swift package and checks the privacy manifest in a consumer app.
+Both pull requests and pushes to `master` run the full [test suite](../.github/workflows/test.yaml) on macOS, iOS, and tvOS. Xcode 26.6 uses the preinstalled iOS and tvOS 26.5 runtimes. Xcode 27.3 uses the preinstalled 27.2 runtimes to avoid a runtime download on each job.
+
+| [Framework builds](../.github/workflows/build.yaml) | Pull request | Push to `master` |
+| --- | --- | --- |
+| macOS, iOS, tvOS, watchOS | Xcode 26.0.1 and 27.0 | Xcode 26.0.1, 26.5, 27.0, and 27.1 |
+| watchOS only | Xcode 26.6 and 27.3 | Xcode 26.6 and 27.3 |
+
+Each compatibility job builds two SDKs on one runner. Building the target directly also works when the matching simulator runtime is missing. Both events include a SwiftPM build and a privacy manifest check in a consumer app. In total, pull requests run 13 jobs and pushes to `master` run 17.
 
 The [Xcode setup action](../.github/actions/setup-xcode/action.yml) selects the toolchain for the job. It caches only `CompilationCache.noindex` for that Xcode version and target. Xcode checks the compiler inputs on each build. A cache hit in Actions means the archive was restored. Check `CompilationCacheMetrics` in the build log for the number of tasks Xcode reused.
 
