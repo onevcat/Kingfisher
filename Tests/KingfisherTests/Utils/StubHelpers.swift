@@ -25,6 +25,7 @@
 //  THE SOFTWARE.
 
 import Foundation
+import XCTest
 @testable import Kingfisher
 
 /// Stubs `url` with a successful HTTP response.
@@ -112,4 +113,29 @@ struct DownloadStartObserver: ImageDownloadRequestModifier {
     let onDownloadTaskStarted: (@Sendable (DownloadTask?) -> Void)?
 
     func modified(for request: URLRequest) -> URLRequest? { request }
+}
+
+/// The operation can be cancelled before or after Kingfisher creates a download task.
+func assertCancelled(
+    file: StaticString = #filePath,
+    line: UInt = #line,
+    _ operation: () async throws -> Void
+) async {
+    do {
+        try await operation()
+        XCTFail("Expected cancellation", file: file, line: line)
+    } catch is CancellationError {
+        return
+    } catch {
+        XCTAssertTrue((error as? KingfisherError)?.isTaskCancelled == true, "Unexpected error: \(error)", file: file, line: line)
+    }
+}
+
+func checkCancellation(of stub: NetworkStub, operation: @escaping () async throws -> Void) async {
+    let task = Task { await assertCancelled(operation) }
+    await stub.waitForRequest()
+    task.cancel()
+    await stub.waitForStoppedRequest()
+    stub.release()
+    await task.value
 }

@@ -219,9 +219,14 @@ class ImageDownloaderTests: XCTestCase {
         let url = testURLs[0]
         stub(url, data: testImageData)
 
-        let asyncModifier = AsyncURLModifier(url: url, onDownloadTaskStarted: { task in
+        let held = expectation(description: "Waiting for the request modifier")
+        let gate = GatedRequestModifier(onFirstRequestHeld: { held.fulfill() })
+        let asyncModifier = AsyncAnyModifier(onDownloadTaskStarted: { task in
             XCTAssertNotNil(task)
             downloadTaskStarted.setValue(true)
+        }, modify: { request in
+            _ = await gate.modified(for: request)
+            return URLRequest(url: url)
         })
 
         let someURL = URL(string: "some_strange_url")!
@@ -231,9 +236,10 @@ class ImageDownloaderTests: XCTestCase {
             XCTAssertTrue(downloadTaskStarted.value)
             exp.fulfill()
         }
-        // The returned task is nil since the download is not starting immediately.
+        wait(for: [held], timeout: 3)
         XCTAssertFalse(task.isInitialized)
-        waitForExpectations(timeout: 3, handler: nil)
+        gate.release()
+        wait(for: [exp], timeout: 3)
     }
 
     func testDownloadWithAsyncModifyingRequestCancelsImmediately() {
@@ -477,8 +483,7 @@ class ImageDownloaderTests: XCTestCase {
         let url = testURLs[0]
         let stub = heldStub(url, data: testImageData, length: 123)
         
-        let checker = CallingChecker()
-        try await checker.checkCancelBehavior(stub: stub) {
+        await checkCancellation(of: stub) {
             _ = try await self.downloader.downloadImage(with: url)
         }
     }
@@ -803,14 +808,14 @@ class ImageDownloaderTests: XCTestCase {
         completed.expectedFulfillmentCount = 2
 
         // Join from the first subscriber's start hook, before the downloader resumes the session task.
-        let modifier = AsyncAnyModifier(onDownloadTaskStarted: { first in
+        let modifier = DownloadStartObserver { first in
             let second = downloader.downloadImage(with: url) { result in
                 XCTAssertNotNil(result.value)
                 completed.fulfill()
             }
             XCTAssertTrue(first?.sessionTask === second.sessionTask)
             XCTAssertEqual(first?.sessionTask?.started, false)
-        }, modify: { $0 })
+        }
         downloader.downloadImage(with: url, options: [.requestModifier(modifier)]) { result in
             XCTAssertNotNil(result.value)
             completed.fulfill()
@@ -1392,8 +1397,6 @@ final class AsyncURLModifier: AsyncImageDownloadRequestModifier {
     func modified(for request: URLRequest) async -> URLRequest? {
         var r = request
         r.url = url
-        // Simulate an async action
-        try? await Task.sleep(nanoseconds: 1_000_000)
         return r
     }
 }

@@ -454,22 +454,25 @@ class ImagePrefetcherTests: XCTestCase {
     }
 
     func testPrefetchMultiTimes() {
-        let exp = expectation(description: #function)
+        let completed = expectation(description: "All prefetchers completed")
         let group = DispatchGroup()
         testURLs.forEach { stub($0, data: testImageData) }
-        for _ in 0..<10000 {
+        let sources = testURLs.map { $0.convertToSource() }
+        for _ in 0..<10_000 {
             group.enter()
             let prefetcher = ImagePrefetcher(
-                resources: testURLs,
-                options: [.cacheMemoryOnly], 
-                completionHandler: {
-                    _, _, _ in group.leave()
+                sources: sources, options: [.cacheMemoryOnly],
+                completionHandler: { skipped, failed, loaded in
+                    if !failed.isEmpty || skipped.count + loaded.count != sources.count {
+                        XCTFail("A prefetcher did not load or skip every source")
+                    }
+                    group.leave()
                 }
             )
             prefetcher.start()
         }
-        group.notify(queue: .main) { exp.fulfill() }
-        waitForExpectations(timeout: 15, handler: nil)
+        group.notify(queue: .main) { completed.fulfill() }
+        wait(for: [completed], timeout: 15)
     }
 
     func testPrefetchSources() {

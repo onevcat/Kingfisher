@@ -27,43 +27,6 @@
 import XCTest
 @testable import Kingfisher
 
-actor CallingChecker {
-    var called = false
-    func mark() {
-        called = true
-    }
-    
-    func checkCancelBehavior(
-        stub: NetworkStub,
-        block: @escaping () async throws -> Void
-    ) async throws {
-        let task = Task {
-            do {
-                _ = try await block()
-                XCTFail()
-            } catch {
-                mark()
-                if let error = error as? KingfisherError {
-                    let isExpectedCancellation: Bool
-                    if case .requestError(reason: .asyncTaskContextCancelled) = error {
-                        isExpectedCancellation = true
-                    } else {
-                        isExpectedCancellation = error.isTaskCancelled
-                    }
-                    XCTAssertTrue(isExpectedCancellation)
-                } else {
-                    XCTAssertTrue(error is CancellationError)
-                }
-            }
-        }
-        await stub.waitForRequest()
-        task.cancel()
-        await stub.waitForStoppedRequest()
-        await task.value
-        XCTAssertTrue(called)
-    }
-}
-
 class KingfisherManagerTests: XCTestCase {
     
     var manager: KingfisherManager!
@@ -308,115 +271,50 @@ class KingfisherManagerTests: XCTestCase {
         let url = testURLs[0]
         let stub = heldStub(url, data: testImageData, length: 123)
 
-        let checker = CallingChecker()
-        try await checker.checkCancelBehavior(stub: stub) {
+        await checkCancellation(of: stub) {
             _ = try await self.manager.retrieveImage(with: url)
         }
     }
     
-    /// Test to reproduce the Swift Task Continuation Misuse issue
-    /// This test verifies that continuations are properly resumed even under rapid cancellation scenarios
-    /// 
-    /// NOTE: Single test run may not reproduce the issue, but running this test repeatedly 
-    /// (e.g., 100 times in Xcode) will almost certainly trigger the SWIFT TASK CONTINUATION MISUSE warning.
-    /// This confirms the existence of a race condition in the async retrieveImage implementation.
-    func testRetrieveImageContinuationMisuseReproduction() async throws {
-        let url = testURLs[0]
-        let stub = heldStub(url, data: testImageData, length: 123)
-        
-        // Create multiple concurrent tasks that are cancelled quickly
-        // This should reproduce the continuation leak scenario
-        let taskCount = 50 // Increased to make race condition more likely
-        var tasks: [Task<Void, Never>] = []
-        
-        for i in 0..<taskCount {
+    func testRetrieveImageContinuationMisuseReproduction() async {
+        let url = URL(string: "https://example.com/cancel-\(UUID()).png")!
+        let stub = heldStub(url, data: testImageData)
+        defer { stub.release() }
+
+        let cancelled = expectation(description: "Each retrieval resumes with a cancellation")
+        cancelled.expectedFulfillmentCount = 50
+        let manager = self.manager!
+        for _ in 0..<cancelled.expectedFulfillmentCount {
             let task = Task {
-                do {
-                    _ = try await self.manager.retrieveImage(with: url)
-                    // If we reach here without cancellation, something is wrong
-                    print("Task \(i) completed without cancellation - unexpected")
-                } catch {
-                    // This should be a cancellation error
-                    if let kfError = error as? KingfisherError, kfError.isTaskCancelled {
-                        // Expected cancellation
-                    } else if error is CancellationError {
-                        // Expected cancellation
-                    } else {
-                        print("Task \(i) failed with unexpected error: \(error)")
-                    }
-                }
+                await assertCancelled { _ = try await manager.retrieveImage(with: url) }
+                cancelled.fulfill()
             }
-            tasks.append(task)
-            
-            // Cancel immediately after creation to create race conditions
             task.cancel()
-            
-            // Add a tiny delay to create more variation in timing
-            if i % 5 == 0 {
-                try await Task.sleep(nanoseconds: NSEC_PER_SEC / 1000) // 1ms
-            }
         }
-        
-        // Wait a bit to ensure all tasks have had a chance to start and be cancelled
-        try await Task.sleep(nanoseconds: NSEC_PER_SEC / 10) // 100ms
-        
-        // Complete the stub to allow any pending operations to finish
-        stub.release()
-        
-        // Wait for all tasks to complete
-        for task in tasks {
-            await task.value
-        }
-        
-        // If we get here without hanging, the continuation handling is working correctly
-        // The test passes if no SWIFT TASK CONTINUATION MISUSE warning is printed to console
+        await fulfillment(of: [cancelled], timeout: 3)
     }
-    
-    /// Another test that creates a more specific race condition scenario
-    /// This test checks the exact timing described in the issue
-    /// 
-    /// NOTE: Like the previous test, run this repeatedly to increase chances of reproducing the issue.
-    func testRetrieveImageRaceConditionSpecific() async throws {
-        let url = testURLs[0]
-        let stub = heldStub(url, data: testImageData, length: 5000) // Longer delay
-        
-        // This creates the specific race condition:
-        // 1. Task starts
-        // 2. Gets to the withCheckedThrowingContinuation
-        // 3. Cancel happens before the inner retrieveImage call completes setup
-        let task = Task {
-            do {
-                _ = try await self.manager.retrieveImage(with: url)
-                XCTFail("Task should have been cancelled")
-            } catch {
-                // Should be cancelled
-                if let error = error as? KingfisherError {
-                    let isExpectedCancellation: Bool
-                    if case .requestError(reason: .asyncTaskContextCancelled) = error {
-                        isExpectedCancellation = true
-                    } else {
-                        isExpectedCancellation = error.isTaskCancelled
-                    }
-                    XCTAssertTrue(isExpectedCancellation)
-                } else {
-                    XCTAssertTrue(error is CancellationError)
-                }
-            }
+
+    func testRetrieveImageRaceConditionSpecific() async {
+        let url = URL(string: "https://example.com/cancel-during-setup-\(UUID()).png")!
+        let stub = heldStub(url, data: testImageData)
+        defer { stub.release() }
+
+        // The synchronous modifier runs inside the continuation, before retrieveImage returns its task.
+        let modifier = AnyModifier { request in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return request
         }
-        
-        // Very short delay to let the task start but not complete
-        try await Task.sleep(nanoseconds: NSEC_PER_SEC / 1000) // 1ms
-        
-        // Cancel before the network stub is triggered
-        task.cancel()
-        
-        // Now trigger the network response
-        stub.release()
-        
-        // Wait for the task to complete
-        await task.value
+        let manager = self.manager!
+        let cancelled = expectation(description: "Cancelled during request setup")
+        Task {
+            await assertCancelled {
+                _ = try await manager.retrieveImage(with: url, options: [.requestModifier(modifier)])
+            }
+            cancelled.fulfill()
+        }
+        await fulfillment(of: [cancelled], timeout: 3)
     }
-    
+
     func testSuccessCompletionHandlerRunningOnMainQueueByDefault() {
         let progressExpectation = expectation(description: "progressBlock running on main queue")
         let completionExpectation = expectation(description: "completionHandler running on main queue")
@@ -2584,10 +2482,9 @@ class KingfisherManagerTests: XCTestCase {
         }
         XCTAssertNotNil(task, "asyncCacheTypeCheck path should return a task shell synchronously.")
 
-        wait(for: [downloadStartedExp], timeout: 2)
+        wait(for: [downloadStartedExp, stub.requestExpectation()], timeout: 2)
         task?.cancel()
-        stub.release()
-        wait(for: [completionExp], timeout: 5)
+        wait(for: [completionExp, stub.stoppedRequestExpectation()], timeout: 5)
     }
 
     func testRetrieveImageWithAsyncCacheTypeCheckHonoursOnlyFromCache() {
@@ -2694,10 +2591,9 @@ class KingfisherManagerTests: XCTestCase {
         }
 
         XCTAssertNotNil(task, "asyncCacheTypeCheck should always return a shell synchronously.")
-        wait(for: [downloadStarted], timeout: 2)
+        wait(for: [downloadStarted, heldResponse.requestExpectation()], timeout: 2)
         task?.cancel()
-        heldResponse.release()
-        wait(for: [completionExp], timeout: 2)
+        wait(for: [completionExp, heldResponse.stoppedRequestExpectation()], timeout: 2)
     }
 
     func testRetrieveImageWithAsyncCacheTypeCheckCancelsImmediately() {

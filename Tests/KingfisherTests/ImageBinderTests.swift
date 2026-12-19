@@ -276,8 +276,12 @@ class ImageBinderTests: XCTestCase {
         let initial = heldStub(url, data: Data(), statusCode: 404)
         let retry = DelayRetryStrategy(maxRetryCount: 1, retryInterval: .seconds(0))
 
+        let joined = expectation(description: "Both binders joined the original download and its retry")
+        joined.expectedFulfillmentCount = 4
+        let observer = DownloadStartObserver { _ in joined.fulfill() }
         let cancelledContext = KFImage.Context<Image>(source: .network(url))
         cancelledContext.options.retryStrategy = retry
+        cancelledContext.options.requestModifier = observer
         let cancelled = expectation(description: "The cancelled binder reports the cancellation")
         cancelledContext.onFailureDelegate.delegate(on: self) { _, error in
             XCTAssertTrue(error.isTaskCancelled, "Expected a cancellation, got: \(error)")
@@ -285,6 +289,7 @@ class ImageBinderTests: XCTestCase {
         }
         let keptContext = KFImage.Context<Image>(source: .network(url))
         keptContext.options.retryStrategy = retry
+        keptContext.options.requestModifier = observer
         let kept = expectation(description: "The other binder still loads the image")
         keptContext.onSuccessDelegate.delegate(on: self) { _, _ in kept.fulfill() }
 
@@ -298,11 +303,8 @@ class ImageBinderTests: XCTestCase {
         let retried = heldStub(url, data: testImagePNGData)
         initial.release()
         await retried.waitForRequest()
-        let joined = expectation(description: "Both binders joined the retry")
-        poll(until: { KingfisherManager.shared.downloader.sessionDelegate.task(for: url)?.callbacks.count == 2 }) {
-            joined.fulfill()
-        }
         await fulfillment(of: [joined], timeout: 3)
+        XCTAssertEqual(cancelledBinder.downloadTask?.sessionTask?.callbacks.count, 2)
 
         cancelledBinder.cancel()
         await fulfillment(of: [cancelled], timeout: 3)

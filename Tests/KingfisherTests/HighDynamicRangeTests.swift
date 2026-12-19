@@ -654,7 +654,7 @@ final class HighDynamicRangeOptionTests: XCTestCase {
         // The first network request can start before the second child task subscribes.
         let subscribed = expectation(description: "Both requests joined the download")
         subscribed.expectedFulfillmentCount = 2
-        let modifier = AsyncAnyModifier(onDownloadTaskStarted: { _ in subscribed.fulfill() }, modify: { $0 })
+        let modifier = DownloadStartObserver { _ in subscribed.fulfill() }
         async let sdr = manager.retrieveImage(with: url, options: [.requestModifier(modifier)])
         async let hdr = manager.retrieveImage(with: url, options: [.requestModifier(modifier), .preferHighDynamicRange])
         await fulfillment(of: [subscribed], timeout: 3)
