@@ -119,7 +119,7 @@ From `Package.swift`:
 ### CI Test Matrix
 
 - [test.yaml](../.github/workflows/test.yaml) runs the full XCTest suite on macOS, iOS, and tvOS with the latest supported Xcode 26 and 27 releases.
-- [build.yaml](../.github/workflows/build.yaml) builds watchOS with those releases and checks all four platforms with older toolchains. Each compatibility job builds two destinations in one Xcode invocation. A separate job builds the Swift package and checks the privacy manifest in a consumer app.
+- [build.yaml](../.github/workflows/build.yaml) builds watchOS with those releases and checks all four platforms with older toolchains. Each compatibility job builds the framework for two SDKs on the same runner. Building the target directly also works when the matching simulator runtime is missing. A separate job builds the Swift package and checks the privacy manifest in a consumer app.
 
 The [Xcode setup action](../.github/actions/setup-xcode/action.yml) selects the toolchain for the job. It caches only `CompilationCache.noindex` for that Xcode version and target. Xcode checks the compiler inputs on each build. A cache hit in Actions means the archive was restored. Check `CompilationCacheMetrics` in the build log for the number of tasks Xcode reused.
 

@@ -30,45 +30,47 @@ jobs:
           ruby-version: .ruby-version
           bundler-cache: true
       - name: Build Swift package
-        run: swift build
+        run: swift build --disable-index-store
       - name: Verify SwiftPM app integration and privacy manifest
         run: bundle exec ruby Scripts/verify-spm-consumer.rb
 
   build-framework:
-    name: build (Xcode ${{ matrix.xcode }}, ${{ matrix.platforms }})
+    name: build (Xcode ${{ matrix.xcode }}, ${{ matrix.platforms.name }})
     runs-on: ${{ matrix.runner }}
     strategy:
       # Leave room for long simulator tests when five macOS runners are available.
       max-parallel: 3
       fail-fast: false
       matrix:
-        # Build two destinations per runner. Keep both simulator architectures.
+        # Build two SDKs per runner. Keep both simulator architectures.
         xcode: ['26.0.1', '26.5', '27.0', '27.1']
-        platforms: ['macOS + iOS', 'tvOS + watchOS']
+        platforms:
+          - { name: 'macOS + iOS', sdks: 'macosx iphonesimulator' }
+          - { name: 'tvOS + watchOS', sdks: 'appletvsimulator watchsimulator' }
         include:
           - { xcode: '26.0.1', runner: macos-26 }
           - { xcode: '26.5', runner: macos-26 }
           - { xcode: '27.0', runner: xcode-27 }
           - { xcode: '27.1', runner: xcode-27 }
           # The other three platforms run the test suite on these versions.
-          - { xcode: '26.6', runner: macos-26, platforms: 'watchOS' }
-          - { xcode: '27.2', runner: xcode-27, platforms: 'watchOS' }
+          - { xcode: '26.6', runner: macos-26, platforms: { name: watchOS, sdks: watchsimulator } }
+          - { xcode: '27.2', runner: xcode-27, platforms: { name: watchOS, sdks: watchsimulator } }
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-xcode
         with:
           version: ${{ matrix.xcode }}
-          target: build-${{ matrix.platforms }}
+          target: build-${{ matrix.platforms.name }}
       - name: Build framework
         env:
-          PLATFORMS: ${{ matrix.platforms }}
+          SDKS: ${{ matrix.platforms.sdks }}
         run: |
-          case "$PLATFORMS" in
-            'macOS + iOS') destinations=(-destination 'platform=macOS' -destination 'generic/platform=iOS Simulator') ;;
-            'tvOS + watchOS') destinations=(-destination 'generic/platform=tvOS Simulator' -destination 'generic/platform=watchOS Simulator') ;;
-            'watchOS') destinations=(-destination 'generic/platform=watchOS Simulator') ;;
-            *) exit 1 ;;
-          esac
-          xcodebuild -project Kingfisher.xcodeproj -scheme Kingfisher -configuration Debug \
-            -derivedDataPath build/DerivedData "${destinations[@]}" \
-            COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES build
+          # Older Xcode installations have the SDKs but no matching simulator destinations.
+          # Build the framework target directly so Xcode does not need a runtime.
+          read -ra sdks <<< "$SDKS"
+          for sdk in "${sdks[@]}"; do
+            xcodebuild -project Kingfisher.xcodeproj -target Kingfisher -configuration Debug -sdk "$sdk" \
+              ONLY_ACTIVE_ARCH=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES \
+              SDK_STAT_CACHE_DIR="$PWD/build/DerivedData" \
+              COMPILATION_CACHE_CAS_PATH="$PWD/build/DerivedData/CompilationCache.noindex" build
+          done
