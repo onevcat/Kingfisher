@@ -2,6 +2,22 @@
 
 -----
 
+## [8.17.2 - Second Chances](https://github.com/onevcat/Kingfisher/releases/tag/8.17.2) (2026-12-19)
+
+#### Fix
+* Fix cancellation after a retry or a switch to an alternative source in `KFImage`, image views, buttons and text attachments. `KFImage` also keeps the reduced download priority while the view is off screen. [#2673](https://github.com/onevcat/Kingfisher/pull/2673) [#2671](https://github.com/onevcat/Kingfisher/pull/2671) @onevcat @karthikbedre
+* Return a cancellable `DownloadTask` when `retrieveImage` processes a cached original again. If you cancel while the processor runs, Kingfisher lets it finish, discards the result and reports `.asyncTaskContextCancelled`. [#2672](https://github.com/onevcat/Kingfisher/pull/2672) [#2666](https://github.com/onevcat/Kingfisher/pull/2666) [#2276](https://github.com/onevcat/Kingfisher/issues/2276) @onevcat @thenorthsolo @oillada @feather2222
+* Pass the latest error to retry strategies in `KingfisherManager` and `ImagePrefetcher` so the built-in strategies stop when you cancel an active download. Retries now use the source that failed, including an alternative source. [#2664](https://github.com/onevcat/Kingfisher/pull/2664) @karthikbedre
+* Fix a race that could prevent a request's completion handler from running if it joined a shared download as the last subscriber cancelled. [#2663](https://github.com/onevcat/Kingfisher/pull/2663) [#2662](https://github.com/onevcat/Kingfisher/issues/2662) @herlihalim
+* Call `imageDownloader(_:willDownloadImageForURL:with:)` only once when a second request joins a shared download before it starts. [#2675](https://github.com/onevcat/Kingfisher/pull/2675) @onevcat
+* Respect each request's `.processingQueue` when requests share a download. Requests with the same processor and queue still share the processed image. [#2665](https://github.com/onevcat/Kingfisher/pull/2665) @erichoracek
+* Keep the cache key stable for each `AVAssetImageDataProvider` instance when the asset has no URL, as with `AVMutableComposition`. [#2667](https://github.com/onevcat/Kingfisher/pull/2667) @Aminark
+* Update the default cache key of `ThumbnailImageDataProvider` when `maxPixelSize` or `alwaysCreateThumbnail` changes. Explicit cache keys stay unchanged. [#2669](https://github.com/onevcat/Kingfisher/pull/2669) @Aminark
+* Do not evict files during size-based cleanup when the disk cache is exactly at its size limit. [#2668](https://github.com/onevcat/Kingfisher/pull/2668) @Aminark
+* Ignore malformed `max-age` and `Age` values when `.respectCacheControl` is enabled. A matching pair of quotes around a numeric `max-age` value is still accepted. [#2670](https://github.com/onevcat/Kingfisher/pull/2670) @Aminark
+
+---
+
 ## [8.17.1 - Full Picture](https://github.com/onevcat/Kingfisher/releases/tag/8.17.1) (2026-12-05)
 
 #### Fix
