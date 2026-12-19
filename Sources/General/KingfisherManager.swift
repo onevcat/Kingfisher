@@ -361,14 +361,13 @@ public class KingfisherManager: @unchecked Sendable {
                 downloadTaskUpdated: { task in
                     reporter.report(task)
                 },
-                notifyStartedDownloadTask: true
-            ) { result in
-                updateGate.execute {
+                notifyStartedDownloadTask: true,
+                completionHandler: updateGate.wrap { result in
                     handler(currentSource: source, retryContext: retryContext, result: result)
                 }
-            }
+            )
             reporter.report(newTask)
-            updateGate.open()
+            updateGate.open(on: retrievingContext.options.callbackQueue)
         }
 
         @Sendable func failCurrentSource(_ source: Source, retryContext: RetryContext?, with error: KingfisherError) {
@@ -899,11 +898,15 @@ public class KingfisherManager: @unchecked Sendable {
                 options: options,
                 fallbackToDownload: { [weak self] in
                     guard let self else { return }
+                    // Report the fallback task before an inline failure can start an alternative source.
+                    let updateGate = DownloadTaskUpdatedCallbackGate()
+                    let completionHandler = updateGate.wrap(completionHandler)
                     let task = self.loadAndCacheImage(
                         source: source,
                         context: context,
                         completionHandler: completionHandler)
                     downloadTaskUpdated?(task?.value)
+                    updateGate.open(on: options.callbackQueue)
                 },
                 completionHandler: completionHandler)
             return true
@@ -979,11 +982,13 @@ public class KingfisherManager: @unchecked Sendable {
                         options: options,
                         fallbackToDownload: { [weak self] in
                             guard let self else { return }
+                            let updateGate = DownloadTaskUpdatedCallbackGate()
                             _ = self.loadAndCacheImage(
                                 source: source,
                                 context: context,
-                                completionHandler: completionHandler,
+                                completionHandler: updateGate.wrap(completionHandler),
                                 downloadTaskCreated: fallbackDownloadTaskCreated)
+                            updateGate.open(on: options.callbackQueue)
                         },
                         completionHandler: completionHandler)
                 } else {
@@ -1843,7 +1848,13 @@ private final class DownloadTaskUpdatedCallbackGate: @unchecked Sendable {
     private var isOpen = false
     private var pendingBlocks: [@Sendable () -> Void] = []
 
-    func execute(_ block: @escaping @Sendable () -> Void) {
+    typealias Completion = @Sendable (Result<RetrieveImageResult, KingfisherError>) -> Void
+
+    func wrap(_ completion: Completion?) -> Completion {
+        { result in self.execute { completion?(result) } }
+    }
+
+    private func execute(_ block: @escaping @Sendable () -> Void) {
         lock.lock()
         if isOpen {
             lock.unlock()
@@ -1854,7 +1865,13 @@ private final class DownloadTaskUpdatedCallbackGate: @unchecked Sendable {
         }
     }
 
-    func open() {
+    // A background request can queue its failure before the view receives the task update.
+    // Open on the callback queue so that the failure cannot start a new request ahead of that update.
+    func open(on queue: CallbackQueue) {
+        queue.execute { self.open() }
+    }
+
+    private func open() {
         lock.lock()
         guard !isOpen else {
             lock.unlock()

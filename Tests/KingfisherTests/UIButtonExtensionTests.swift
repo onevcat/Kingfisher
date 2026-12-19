@@ -164,6 +164,66 @@ class UIButtonExtensionTests: XCTestCase, @unchecked Sendable {
         waitForExpectations(timeout: 3, handler: nil)
     }
     
+    @MainActor func testRetryForAnotherStateDoesNotReplaceCurrentImageTask() {
+        let normal = testURLs[0]
+        let selected = testURLs[1]
+        stub(normal, errorCode: 404)
+        let pending = LockIsolated<(@Sendable (RetryDecision) -> Void)?>(nil)
+        let ready = expectation(description: "Retry decision pending")
+        let retry = RecordingRetryStrategy { _, callback in
+            pending.setValue(callback)
+            ready.fulfill()
+        }
+        button.kf.setImage(with: normal, for: .normal, options: [.retryStrategy(retry)])
+        wait(for: [ready], timeout: 3)
+
+        let retried = heldStub(normal, data: testImageData)
+        let current = heldStub(selected, data: testImageData)
+        defer {
+            retried.release()
+            current.release()
+        }
+        let cancelled = expectation(description: "Selected image cancelled")
+        button.kf.setImage(with: selected, for: .selected, completionHandler: { result in
+            XCTAssertTrue(result.error?.isTaskCancelled == true, "Expected cancellation, got \(result)")
+            cancelled.fulfill()
+        })
+        wait(for: [current.requestExpectation()], timeout: 3)
+        pending.value?(.retry(userInfo: nil))
+        wait(for: [retried.requestExpectation()], timeout: 3)
+        // A task update queued on the main actor can arrive after the request starts.
+        let settled = expectation(description: "Retry update delivered")
+        DispatchQueue.main.async { settled.fulfill() }
+        wait(for: [settled], timeout: 3)
+
+        button.kf.cancelImageDownloadTask()
+        wait(for: [cancelled, current.stoppedRequestExpectation()], timeout: 3)
+        XCTAssertEqual(retried.stoppedRequestCount, 0)
+    }
+
+    @MainActor func testCompletionForAnotherStateDoesNotClearCurrentBackgroundTask() {
+        let normal = heldStub(testURLs[0], data: testImageData)
+        let selected = heldStub(testURLs[1], data: testImageData)
+        defer { selected.release() }
+        let finished = expectation(description: "Normal background finished")
+        button.kf.setBackgroundImage(with: testURLs[0], for: .normal, completionHandler: { _ in
+            finished.fulfill()
+        })
+        wait(for: [normal.requestExpectation()], timeout: 3)
+
+        let cancelled = expectation(description: "Selected background cancelled")
+        button.kf.setBackgroundImage(with: testURLs[1], for: .selected, completionHandler: { result in
+            XCTAssertTrue(result.error?.isTaskCancelled == true, "Expected cancellation, got \(result)")
+            cancelled.fulfill()
+        })
+        wait(for: [selected.requestExpectation()], timeout: 3)
+        normal.release()
+        wait(for: [finished], timeout: 3)
+
+        button.kf.cancelBackgroundImageDownloadTask()
+        wait(for: [cancelled, selected.stoppedRequestExpectation()], timeout: 3)
+    }
+
     @MainActor func testCancelBackgroundImageTask() {
         let exp = expectation(description: #function)
         let url = testURLs[0]

@@ -252,9 +252,10 @@ class ImageViewExtensionTests: XCTestCase, @unchecked Sendable {
         }
 
         let attachment = NSTextAttachment()
+        let attributedView = KFCrossPlatformView()
         attachment.kf.setImage(
             with: url,
-            attributedView: KFCrossPlatformView(),
+            attributedView: attributedView,
             options: [.retryStrategy(retry)],
             completionHandler: { result in
                 XCTAssertTrue(result.error?.isTaskCancelled ?? false, "Expected a cancellation, got: \(result)")
@@ -277,10 +278,11 @@ class ImageViewExtensionTests: XCTestCase, @unchecked Sendable {
     // current loading, or `cancelDownloadTask()` would stop the wrong download.
     @MainActor func testTextAttachmentRetryOfReplacedLoadingDoesNotReplaceCurrentTask() {
         let attachment = NSTextAttachment()
+        let attributedView = KFCrossPlatformView()
         assertRetryOfReplacedLoadingDoesNotReplaceCurrentTask(
             setImage: { url, options, completion in
                 attachment.kf.setImage(
-                    with: url, attributedView: KFCrossPlatformView(), options: options, completionHandler: completion)
+                    with: url, attributedView: attributedView, options: options, completionHandler: completion)
             },
             cancel: { attachment.kf.cancelDownloadTask() }
         )
@@ -321,13 +323,81 @@ class ImageViewExtensionTests: XCTestCase, @unchecked Sendable {
 
     @MainActor func testTextAttachmentCancelStopsAlternativeSourceStartedBeforeSetImageReturns() {
         let attachment = NSTextAttachment()
+        let attributedView = KFCrossPlatformView()
         assertCancelStopsAlternativeSourceStartedBeforeSetImageReturns(
             setImage: { url, options, completion in
                 attachment.kf.setImage(
-                    with: url, attributedView: KFCrossPlatformView(), options: options, completionHandler: completion)
+                    with: url, attributedView: attributedView, options: options, completionHandler: completion)
             },
             cancel: { attachment.kf.cancelDownloadTask() }
         )
+    }
+
+    @MainActor func testImageComponentCanCancelAnInlineAlternativeImmediately() {
+        let component = TestImageComponent()
+        let original = testURLs[0]
+        let alternative = testURLs[1]
+        let download = heldStub(alternative, data: testImageData)
+        let cancelled = expectation(description: #function)
+        component.kf.setImage(with: .network(original), options: [
+            .requestModifier(AnyModifier { $0.url == original ? nil : $0 }),
+            .alternativeSources([.network(alternative)])
+        ], completionHandler: { result in
+            XCTAssertTrue(result.error?.isTaskCancelled == true, "Expected cancellation, got \(result)")
+            cancelled.fulfill()
+        })
+
+        // Do not yield the main thread between setImage and cancelDownloadTask.
+        component.kf.cancelDownloadTask()
+        download.release()
+        wait(for: [cancelled], timeout: 3)
+        XCTAssertNil(component.image)
+    }
+
+    @MainActor func testCancelAlternativeAfterRejectedOriginalCacheFallback() {
+        assertCancelAlternativeAfterRejectedFallback(options: [.processingQueue(.untouch)])
+    }
+
+    @MainActor func testCancelAlternativeAfterRejectedOriginalCacheFallbackWithAsyncCacheCheck() {
+        assertCancelAlternativeAfterRejectedFallback(options: [.processingQueue(.untouch), .asyncCacheTypeCheck])
+    }
+
+    @MainActor func testCancelAlternativeAfterBackgroundCacheFallback() {
+        let queue = OperationQueue()
+        assertCancelAlternativeAfterRejectedFallback(options: [.processingQueue(.operationQueue(queue))]) {
+            // Let the failed request and its task update both reach the main queue before it drains.
+            queue.waitUntilAllOperationsAreFinished()
+        }
+    }
+
+    @MainActor private func assertCancelAlternativeAfterRejectedFallback(
+        options: KingfisherOptionsInfo, afterStart: () -> Void = {}
+    ) {
+        let original = testURLs[0]
+        let alternative = testURLs[1]
+        let stored = expectation(description: "Corrupt original stored")
+        KingfisherManager.shared.cache.storeToDisk(Data("invalid".utf8), forKey: original.cacheKey) { _ in
+            stored.fulfill()
+        }
+        wait(for: [stored], timeout: 3)
+
+        let download = heldStub(alternative, data: testImageData)
+        defer { download.release() }
+        let cancelled = expectation(description: #function)
+        imageView.kf.setImage(with: original, options: [
+            .processor(SimpleProcessor()), .loadDiskFileSynchronously,
+            .requestModifier(AnyModifier { $0.url == original ? nil : $0 }),
+            .alternativeSources([.network(alternative)])
+        ] + options, completionHandler: { result in
+            XCTAssertTrue(result.error?.isTaskCancelled == true, "Expected cancellation, got \(result)")
+            cancelled.fulfill()
+        })
+
+        afterStart()
+        wait(for: [download.requestExpectation()], timeout: 3)
+        imageView.kf.cancelDownloadTask()
+        wait(for: [cancelled, download.stoppedRequestExpectation()], timeout: 3)
+        XCTAssertNil(imageView.image)
     }
 
     @MainActor private func assertCancelStopsAlternativeSourceStartedBeforeSetImageReturns(

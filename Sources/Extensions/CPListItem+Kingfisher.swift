@@ -128,6 +128,7 @@ extension KingfisherWrapper where Base: CPListItem {
                 setTask: { wrapper, task in
                     wrapper.imageTask = task
                 },
+                getTask: { $0.imageTask },
                 getCancellationToken: { wrapper in
                     wrapper.cancellationToken
                 },
