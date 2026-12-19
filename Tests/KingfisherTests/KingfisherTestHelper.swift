@@ -184,6 +184,8 @@ extension KFCrossPlatformImage {
         let length1 = CFDataGetLength(data1)
         let length2 = CFDataGetLength(data2)
         guard length1 == length2 else { return false }
+        // Most renders match byte for byte. Only compare individual channels when they differ.
+        if CFEqual(data1, data2) { return true }
         
         let dataPtr1: UnsafePointer<UInt8> = CFDataGetBytePtr(data1)
         let dataPtr2: UnsafePointer<UInt8> = CFDataGetBytePtr(data2)

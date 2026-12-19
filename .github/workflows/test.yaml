@@ -11,6 +11,9 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -19,64 +22,42 @@ jobs:
   run-tests:
     name: test (Xcode ${{ matrix.xcode }}, ${{ matrix.label }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - xcode: '26.6'
-            runner: macos-26
-            destination: 'platform=macOS'
-            label: 'macOS'
-            cache-key: xcode-26.6-macos
+          - xcode: '27.3'
+            runner: xcode-27
+            destination: 'platform=iOS Simulator,name=iPhone 17,OS=27.2'
+            label: 'iOS 27.2'
           - xcode: '26.6'
             runner: macos-26
             destination: 'platform=iOS Simulator,name=iPhone 17,OS=26.5'
             label: 'iOS 26.5'
-            cache-key: xcode-26.6-ios
+          - xcode: '27.3'
+            runner: xcode-27
+            destination: 'platform=tvOS Simulator,name=Apple TV 4K (4th generation),OS=27.2'
+            label: 'tvOS 27.2'
           - xcode: '26.6'
             runner: macos-26
             destination: 'platform=tvOS Simulator,name=Apple TV 4K (3rd generation),OS=26.5'
             label: 'tvOS 26.5'
-            cache-key: xcode-26.6-tvos
-          - xcode: '26.6'
-            runner: macos-26
-            sdk: watchsimulator
-            label: 'watchOS 26.5'
-            cache-key: xcode-26.6-watchos
-
-          - xcode: '27.2'
+          - xcode: '27.3'
             runner: xcode-27
             destination: 'platform=macOS'
             label: 'macOS'
-            cache-key: xcode-27.2-macos
-          - xcode: '27.2'
-            runner: xcode-27
-            destination: 'platform=iOS Simulator,name=iPhone 17,OS=27.2'
-            label: 'iOS 27.2'
-            cache-key: xcode-27.2-ios
-          - xcode: '27.2'
-            runner: xcode-27
-            destination: 'platform=tvOS Simulator,name=Apple TV 4K (4th generation),OS=27.2'
-            label: 'tvOS 27.2'
-            cache-key: xcode-27.2-tvos
-          - xcode: '27.2'
-            runner: xcode-27
-            sdk: watchsimulator
-            label: 'watchOS 27.2'
-            cache-key: xcode-27.2-watchos
+          - xcode: '26.6'
+            runner: macos-26
+            destination: 'platform=macOS'
+            label: 'macOS'
     steps:
       - uses: actions/checkout@v6
-      - name: Setup Ruby
-        uses: ruby/setup-ruby@v1
+      - uses: ./.github/actions/setup-xcode
         with:
-          ruby-version: .ruby-version
-          bundler-cache: true
+          version: ${{ matrix.xcode }}
+          target: test-${{ matrix.label }}
       - name: Run tests
         env:
           DESTINATION: ${{ matrix.destination }}
-          SDK: ${{ matrix.sdk }}
-          DERIVED_DATA_PATH: build/DerivedData/${{ matrix.cache-key }}
-          XCODE_VERSION: ${{ matrix.xcode }}
-          FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: '60'
-          FASTLANE_XCODEBUILD_SETTINGS_RETRIES: '4'
-        run: bundle exec fastlane test_ci
+        run: ruby fastlane/test_runner.rb

@@ -219,9 +219,14 @@ class ImageDownloaderTests: XCTestCase {
         let url = testURLs[0]
         stub(url, data: testImageData)
 
-        let asyncModifier = AsyncURLModifier(url: url, onDownloadTaskStarted: { task in
+        let held = expectation(description: "Waiting for the request modifier")
+        let gate = GatedRequestModifier(onFirstRequestHeld: { held.fulfill() })
+        let asyncModifier = AsyncAnyModifier(onDownloadTaskStarted: { task in
             XCTAssertNotNil(task)
             downloadTaskStarted.setValue(true)
+        }, modify: { request in
+            _ = await gate.modified(for: request)
+            return URLRequest(url: url)
         })
 
         let someURL = URL(string: "some_strange_url")!
@@ -231,14 +236,15 @@ class ImageDownloaderTests: XCTestCase {
             XCTAssertTrue(downloadTaskStarted.value)
             exp.fulfill()
         }
-        // The returned task is nil since the download is not starting immediately.
+        wait(for: [held], timeout: 3)
         XCTAssertFalse(task.isInitialized)
-        waitForExpectations(timeout: 3, handler: nil)
+        gate.release()
+        wait(for: [exp], timeout: 3)
     }
 
     func testDownloadWithAsyncModifyingRequestCancelsImmediately() {
         let exp = expectation(description: #function)
-        let url = testURLs[0]
+        let url = URL(string: "https://example.com/\(#function)-\(UUID()).png")!
         stub(url, data: testImageData)
 
         let requestHeld = expectation(description: "The request waits in the request modifier")
@@ -468,19 +474,16 @@ class ImageDownloaderTests: XCTestCase {
         }
         
         XCTAssertTrue(task.isInitialized)
+        wait(for: [stub.requestExpectation()], timeout: 3)
         task.cancel()
-
-        stub.release()
-        
-        waitForExpectations(timeout: 3, handler: nil)
+        wait(for: [exp, stub.stoppedRequestExpectation()], timeout: 3)
     }
     
     func testCancelDownloadTaskAsync() async throws {
         let url = testURLs[0]
         let stub = heldStub(url, data: testImageData, length: 123)
         
-        let checker = CallingChecker()
-        try await checker.checkCancelBehavior(stub: stub) {
+        await checkCancellation(of: stub) {
             _ = try await self.downloader.downloadImage(with: url)
         }
     }
@@ -620,7 +623,7 @@ class ImageDownloaderTests: XCTestCase {
     }
 
     // Hammers all mutating and reading surfaces of `SessionDataTask` concurrently, including the
-    // `started` flag which `resume()` writes while `ImageDownloader.startDownloadTask` reads it
+    // `started` flag which `resume()` updates while other callers read it
     // from other threads. Meaningful mainly under Thread Sanitizer.
     func testSessionDataTaskConcurrentAccessIsThreadSafe() {
         let url = URL(string: "https://example.com/concurrent-access")!
@@ -699,7 +702,7 @@ class ImageDownloaderTests: XCTestCase {
     
     // https://github.com/onevcat/Kingfisher/issues/2662
     func testAppendToTaskRemovedByCancellingFails() throws {
-        let url = testURLs[0]
+        let url = URL(string: "https://example.com/\(#function)-\(UUID()).png")!
         _ = heldStub(url, data: testImageData)
 
         let downloadTask = downloader.downloadImage(with: url) { _ in }
@@ -787,8 +790,46 @@ class ImageDownloaderTests: XCTestCase {
         waitForExpectations(timeout: 3, handler: nil)
     }
     
+    func testJoiningBeforeResumeStartsSharedDownloadOnlyOnce() {
+        let url = URL(string: "https://example.com/join-before-resume.png")!
+        let response = heldStub(url, data: testImageData)
+        final class StartCounter: ImageDownloaderDelegate {
+            let count = LockIsolated(0)
+
+            func imageDownloader(_ downloader: ImageDownloader, willDownloadImageForURL url: URL, with request: URLRequest?) {
+                count.withValue { $0 += 1 }
+            }
+        }
+
+        let delegate = StartCounter()
+        let downloader = self.downloader!
+        downloader.delegate = delegate
+        let completed = expectation(description: "Both subscribers receive the image")
+        completed.expectedFulfillmentCount = 2
+
+        // Join from the first subscriber's start hook, before the downloader resumes the session task.
+        let modifier = DownloadStartObserver { first in
+            let second = downloader.downloadImage(with: url) { result in
+                XCTAssertNotNil(result.value)
+                completed.fulfill()
+            }
+            XCTAssertTrue(first?.sessionTask === second.sessionTask)
+            XCTAssertEqual(first?.sessionTask?.started, false)
+        }
+        downloader.downloadImage(with: url, options: [.requestModifier(modifier)]) { result in
+            XCTAssertNotNil(result.value)
+            completed.fulfill()
+        }
+
+        wait(for: [response.requestExpectation()], timeout: 3)
+        response.release()
+        wait(for: [completed], timeout: 3)
+        XCTAssertEqual(response.requestCount, 1)
+        XCTAssertEqual(delegate.count.value, 1)
+    }
+
     func testSharedDownloadRespectsMainProcessingQueue() {
-        let url = testURLs[0]
+        let url = URL(string: "https://example.com/\(#function)-\(UUID()).png")!
         let stub = heldStub(url, data: testImageData)
         let completed = expectation(description: #function)
         completed.expectedFulfillmentCount = 2
@@ -813,7 +854,7 @@ class ImageDownloaderTests: XCTestCase {
     }
 
     func testSharedDownloadReusesProcessingOnlyOnTheSameQueue() {
-        let url = testURLs[0]
+        let url = URL(string: "https://example.com/\(#function)-\(UUID()).png")!
         let stub = heldStub(url, data: testImageData)
         let completed = expectation(description: #function)
         completed.expectedFulfillmentCount = 3
@@ -1265,12 +1306,6 @@ final class SessionTaskTrackingDelegate: ImageDownloaderDelegate, @unchecked Sen
         started.fulfill()
     }
 
-    // `willDownloadImageForURL` is reported right before the session task resumes. A second request for the same URL
-    // joins the download only once the task has started; before that, it goes through the start path again.
-    func waitUntilSessionTaskStarted(timeout: TimeInterval = 3) -> Bool {
-        waitUntil(timeout: timeout) { $0?.started == true }
-    }
-
     // The last references go away on the session, processing and cache queues, so poll until the session task is
     // released instead of asserting right after the completion handler.
     func waitUntilSessionTaskReleased(timeout: TimeInterval = 3) -> Bool {
@@ -1362,8 +1397,6 @@ final class AsyncURLModifier: AsyncImageDownloadRequestModifier {
     func modified(for request: URLRequest) async -> URLRequest? {
         var r = request
         r.url = url
-        // Simulate an async action
-        try? await Task.sleep(nanoseconds: 1_000_000)
         return r
     }
 }

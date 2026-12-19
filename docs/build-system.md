@@ -20,6 +20,7 @@ Kingfisher uses Swift Package Manager for distribution and Fastlane for test, bu
 ├── Gemfile                         # Ruby dependencies for Fastlane
 ├── fastlane/
 │   ├── Fastfile                    # Fastlane automation workflows
+│   ├── test_runner.rb              # Simulator startup and test execution
 │   └── actions/                    # Custom Fastlane actions
 └── .github/workflows/
     ├── build.yaml                  # CI build workflow
@@ -117,9 +118,18 @@ From `Package.swift`:
 
 ### CI Test Matrix
 
-From `.github/workflows/test.yaml`:
-- **Destinations**: macOS, iOS Simulator, tvOS Simulator, watchOS Simulator
-- **Xcode Versions**: The newest Xcode 26 and the newest Xcode 27 run tests; older versions are build-only in `.github/workflows/build.yaml`. See the workflow files for the current matrix
+Both pull requests and pushes to `master` run the full [test suite](../.github/workflows/test.yaml) on macOS, iOS, and tvOS. Xcode 26.6 uses the preinstalled iOS and tvOS 26.5 runtimes. Xcode 27.3 uses the preinstalled 27.2 runtimes to avoid a runtime download on each job.
+
+| [Framework builds](../.github/workflows/build.yaml) | Pull request | Push to `master` |
+| --- | --- | --- |
+| macOS, iOS, tvOS, watchOS | Xcode 26.0.1 and 27.0 | Xcode 26.0.1, 26.5, 27.0, and 27.1 |
+| watchOS only | Xcode 26.6 and 27.3 | Xcode 26.6 and 27.3 |
+
+Each compatibility job builds two SDKs on one runner. Building the target directly also works when the matching simulator runtime is missing. Both events include a SwiftPM build and a privacy manifest check in a consumer app. In total, pull requests run 13 jobs and pushes to `master` run 17.
+
+The [Xcode setup action](../.github/actions/setup-xcode/action.yml) selects the toolchain for the job. It caches only `CompilationCache.noindex` for that Xcode version and target. Xcode checks the compiler inputs on each build. A cache hit in Actions means the archive was restored. Check `CompilationCacheMetrics` in the build log for the number of tasks Xcode reused.
+
+To measure a cold build, use a new `DERIVED_DATA_PATH`. To simulate a hosted cache hit, keep only its `CompilationCache.noindex` directory and use the same path on the next run. A normal local rerun can also reuse the build products.
 
 ### Platform Build Commands
 
@@ -154,8 +164,8 @@ Available lanes in `fastlane/Fastfile`:
 | `tests` | Run tests on all platforms | None |
 | `test` | Run tests on specific platform | `destination` |
 | `build` | Build for specific platform | `destination` |
-| `test_ci` | CI test lane (builds watchOS) | Uses `ENV["DESTINATION"]` |
-| `build_ci` | CI build lane | Uses `ENV["DESTINATION"]` |
+| `test_ci` | Run Fastlane tests with an environment destination (build watchOS) | Uses `ENV["DESTINATION"]` |
+| `build_ci` | Run a Fastlane build with an environment destination | Uses `ENV["DESTINATION"]` |
 | `lint` | Lint the Swift package | None |
 | `release` | Full release workflow | `version`, `skip_tests` (optional) |
 | `xcframework` | Build XCFramework | `version`, `swift_version`, `xcode_version` |

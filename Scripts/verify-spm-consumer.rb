@@ -61,6 +61,7 @@ Dir.mktmpdir("kingfisher-spm-consumer-", root) do |temporary_directory|
     "-sdk", "iphonesimulator",
     "-destination", "generic/platform=iOS Simulator",
     "-derivedDataPath", derived_data_path,
+    "COMPILER_INDEX_STORE_ENABLE=NO",
     "build"
   ]
   abort "Consumer app build failed" unless system(*command)

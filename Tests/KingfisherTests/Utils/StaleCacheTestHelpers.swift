@@ -183,16 +183,14 @@ final class CoordinatingCacheSerializer: CacheSerializer, @unchecked Sendable {
 
 /// A request modifier that records all URLs that pass through the downloader.
 /// Use this to assert that certain URLs were NOT requested at the network level.
-final class RequestRecorder: AsyncImageDownloadRequestModifier, @unchecked Sendable {
+final class RequestRecorder: ImageDownloadRequestModifier, @unchecked Sendable {
     private let requestedURLsStorage = LockIsolated([URL]())
 
     var requestedURLs: [URL] {
         requestedURLsStorage.value
     }
 
-    var onDownloadTaskStarted: (@Sendable (DownloadTask?) -> Void)? { nil }
-
-    func modified(for request: URLRequest) async -> URLRequest? {
+    func modified(for request: URLRequest) -> URLRequest? {
         if let url = request.url {
             requestedURLsStorage.withValue { $0.append(url) }
         }

@@ -1,0 +1,25 @@
+name: Set up Xcode
+description: Select the toolchain and reuse Xcode's compilation cache.
+inputs:
+  version:
+    required: true
+    description: Xcode version
+  target:
+    required: true
+    description: Build or test and platform names
+runs:
+  using: composite
+  steps:
+    - name: Select Xcode
+      shell: bash
+      env:
+        XCODE_VERSION: ${{ inputs.version }}
+      run: |
+        developer_dir="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+        test -x "$developer_dir/usr/bin/xcodebuild"
+        echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+    # Xcode validates each compiler input. Never restore products, the build database, or test results.
+    - uses: actions/cache@v5
+      with:
+        path: build/DerivedData/CompilationCache.noindex
+        key: compilation-v1-${{ inputs.version }}-${{ inputs.target }}

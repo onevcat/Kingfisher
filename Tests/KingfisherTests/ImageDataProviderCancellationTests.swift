@@ -27,102 +27,46 @@
 import XCTest
 @testable import Kingfisher
 
-// MARK: - Test Providers
+/// A callback provider that completes only when the test supplies a result, even after cancellation.
+final class HeldImageDataProvider: ImageDataProvider {
+    private typealias Handler = @Sendable (Result<Data, any Error>) -> Void
 
-/// A callback-based provider that delivers after a delay, without honoring cancellation.
-/// Exercises the default `data() async throws` bridge path: when Kingfisher cancels the
-/// owning Task, the underlying `data(handler:)` still completes in the background, but
-/// the caller sees `.dataProviderCancelled` because the post-await `Task.isCancelled`
-/// check intercepts the result.
-private final class DelayedCallbackProvider: ImageDataProvider, @unchecked Sendable {
-    let cacheKey: String
-    let delay: TimeInterval
-    let payload: Data
-    private let handlerInvoked: UnfairLockBox<Bool> = .init(false)
-
-    var didInvokeHandler: Bool { handlerInvoked.value }
-
-    init(
-        cacheKey: String = "delayed-callback-\(UUID().uuidString)",
-        delay: TimeInterval,
-        payload: Data
-    ) {
-        self.cacheKey = cacheKey
-        self.delay = delay
-        self.payload = payload
-    }
+    let cacheKey = UUID().uuidString
+    let started = XCTestExpectation(description: "Provider received the request")
+    private let handler = LockIsolated<Handler?>(nil)
 
     func data(handler: @escaping @Sendable (Result<Data, any Error>) -> Void) {
-        let payload = self.payload
-        let handlerInvoked = self.handlerInvoked
-        DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
-            handlerInvoked.value = true
-            handler(.success(payload))
+        self.handler.setValue(handler)
+        started.fulfill()
+    }
+
+    func finish(_ result: Result<Data, any Error>) {
+        let callback = handler.withValue { value in
+            defer { value = nil }
+            return value
         }
+        guard let callback else { return XCTFail("No pending request") }
+        callback(result)
     }
 }
 
-/// A cooperative async provider that polls `Task.isCancelled` between short sleeps.
-/// Used to verify that Kingfisher's internal Task actually propagates cancellation into
-/// the provider's own `data()` implementation — i.e. the work stops, not just the callback.
-private final class CooperativeAsyncProvider: ImageDataProvider, @unchecked Sendable {
-    let cacheKey: String
-    let iterations: Int
-    let iterationDelay: TimeInterval
-    let payload: Data
-    private let completedIterations: UnfairLockBox<Int> = .init(0)
-    private let observedCancellation: UnfairLockBox<Bool> = .init(false)
-
-    var completedIterationCount: Int { completedIterations.value }
-    var didObserveCancellation: Bool { observedCancellation.value }
-
-    init(
-        cacheKey: String = "cooperative-async-\(UUID().uuidString)",
-        iterations: Int,
-        iterationDelay: TimeInterval,
-        payload: Data
-    ) {
-        self.cacheKey = cacheKey
-        self.iterations = iterations
-        self.iterationDelay = iterationDelay
-        self.payload = payload
-    }
+/// The sleep is a cancellation point. The test cancels it as soon as the provider starts.
+struct CancellableImageDataProvider: ImageDataProvider {
+    let cacheKey = UUID().uuidString
+    let started = XCTestExpectation(description: "Provider started")
+    let cancelled = XCTestExpectation(description: "Provider observed cancellation")
 
     func data() async throws -> Data {
+        started.fulfill()
         do {
-            for _ in 0..<iterations {
-                try Task.checkCancellation()
-                try await Task.sleep(nanoseconds: UInt64(iterationDelay * 1_000_000_000))
-                completedIterations.value += 1
-            }
+            try await Task.sleep(nanoseconds: 10 * NSEC_PER_SEC)
+            return testImageData
         } catch is CancellationError {
-            observedCancellation.value = true
+            cancelled.fulfill()
             throw CancellationError()
         }
-        return payload
     }
 }
-
-/// Minimal thread-safe box for counters/flags used from multiple queues in tests.
-private final class UnfairLockBox<T>: @unchecked Sendable {
-    private var storage: T
-    private let lock = NSLock()
-
-    init(_ value: T) { self.storage = value }
-
-    var value: T {
-        get { lock.lock(); defer { lock.unlock() }; return storage }
-        set { lock.lock(); defer { lock.unlock() }; storage = newValue }
-    }
-}
-
-extension UnfairLockBox where T == Int {
-    static func += (lhs: UnfairLockBox<Int>, rhs: Int) {
-        lhs.value += rhs
-    }
-}
-
-// MARK: - Tests
 
 final class ImageDataProviderCancellationTests: XCTestCase {
 
@@ -137,7 +81,7 @@ final class ImageDataProviderCancellationTests: XCTestCase {
     // underlying provider handler runs to completion.
     func testProviderDeliversWhenNotCancelled() {
         let manager = makeManager()
-        let provider = DelayedCallbackProvider(delay: 0.1, payload: testImageData)
+        let provider = HeldImageDataProvider()
         let done = expectation(description: "manager completion")
 
         _ = manager.retrieveImage(with: .provider(provider), options: nil) { result in
@@ -146,8 +90,9 @@ final class ImageDataProviderCancellationTests: XCTestCase {
             }
             done.fulfill()
         }
-        wait(for: [done], timeout: 2.0)
-        XCTAssertTrue(provider.didInvokeHandler)
+        wait(for: [provider.started], timeout: 2)
+        provider.finish(.success(testImageData))
+        wait(for: [done], timeout: 2)
     }
 
     // The `DownloadTask` returned for a provider source must now be non-nil and its
@@ -155,7 +100,7 @@ final class ImageDataProviderCancellationTests: XCTestCase {
     // `.success` leak through to the caller.
     func testCancellingProviderTaskDeliversCancelledError() {
         let manager = makeManager()
-        let provider = DelayedCallbackProvider(delay: 0.3, payload: testImageData)
+        let provider = HeldImageDataProvider()
         let done = expectation(description: "manager completion")
 
         let task = manager.retrieveImage(with: .provider(provider), options: nil) { result in
@@ -174,15 +119,16 @@ final class ImageDataProviderCancellationTests: XCTestCase {
 
         XCTAssertNotNil(task, "retrieveImage should return a cancellable task for provider sources (#2511)")
         task?.cancel()
-
-        wait(for: [done], timeout: 2.0)
+        wait(for: [provider.started], timeout: 2)
+        provider.finish(.success(testImageData))
+        wait(for: [done], timeout: 2)
     }
 
     // End-to-end through the UIImageView/NSImageView extension path.
     @MainActor
     func testImageViewCancelDownloadTaskCancelsProvider() {
         let imageView = KFCrossPlatformImageView()
-        let provider = DelayedCallbackProvider(delay: 0.3, payload: testImageData)
+        let provider = HeldImageDataProvider()
         let done = expectation(description: "setImage completion")
 
         imageView.kf.setImage(with: .provider(provider)) { result in
@@ -199,22 +145,15 @@ final class ImageDataProviderCancellationTests: XCTestCase {
             done.fulfill()
         }
 
+        wait(for: [provider.started], timeout: 2)
         imageView.kf.cancelDownloadTask()
-        wait(for: [done], timeout: 2.0)
+        provider.finish(.success(testImageData))
+        wait(for: [done], timeout: 2)
     }
 
-    // A cooperative provider overriding `data() async throws` must observe the cancel
-    // signal: the provider's own iteration loop breaks early, proving the cancellation
-    // propagates into the implementation (not just the caller-facing callback).
     func testCancelPropagatesIntoCooperativeAsyncProvider() {
         let manager = makeManager()
-        // Long loop: without cancellation it would take ~20s to finish. If cooperative
-        // cancellation works, the provider's loop exits within a few iterations.
-        let provider = CooperativeAsyncProvider(
-            iterations: 1_000,
-            iterationDelay: 0.02,
-            payload: testImageData
-        )
+        let provider = CancellableImageDataProvider()
         let done = expectation(description: "manager completion")
 
         let task = manager.retrieveImage(with: .provider(provider), options: nil) { result in
@@ -233,29 +172,9 @@ final class ImageDataProviderCancellationTests: XCTestCase {
 
         XCTAssertNotNil(task, "provider source must vend a cancellable DownloadTask")
 
-        // Let a few iterations run, then cancel.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.08) {
-            task?.cancel()
-        }
-
-        // With cooperative cancel this completes well before 2s; without it the loop
-        // would run for ~20s and this test would time out.
-        wait(for: [done], timeout: 2.0)
-
-        XCTAssertTrue(
-            provider.didObserveCancellation,
-            "CooperativeAsyncProvider should see Task.checkCancellation() throw after cancel"
-        )
-        XCTAssertGreaterThanOrEqual(
-            provider.completedIterationCount,
-            1,
-            "provider loop must make progress before cancel; otherwise the test doesn't prove mid-flight interruption"
-        )
-        XCTAssertLessThan(
-            provider.completedIterationCount,
-            provider.iterations,
-            "provider loop should have exited early due to cancellation"
-        )
+        wait(for: [provider.started], timeout: 2)
+        task?.cancel()
+        wait(for: [provider.cancelled, done], timeout: 2)
     }
 
     // Non-cooperative callback providers: the background work still runs, but the
@@ -263,10 +182,8 @@ final class ImageDataProviderCancellationTests: XCTestCase {
     // document, so callers don't get a late `.success` after `cancel()`.
     func testCancelSuppressesLateSuccessFromNonCooperativeProvider() {
         let manager = makeManager()
-        let provider = DelayedCallbackProvider(delay: 0.4, payload: testImageData)
+        let provider = HeldImageDataProvider()
         let done = expectation(description: "manager completion")
-        let handlerRan = expectation(description: "provider handler still runs")
-        handlerRan.assertForOverFulfill = false
 
         let task = manager.retrieveImage(with: .provider(provider), options: nil) { result in
             switch result {
@@ -281,13 +198,9 @@ final class ImageDataProviderCancellationTests: XCTestCase {
             }
             done.fulfill()
         }
+        wait(for: [provider.started], timeout: 2)
         task?.cancel()
-
-        // Poll the provider flag to confirm the handler eventually ran in the background.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
-            if provider.didInvokeHandler { handlerRan.fulfill() }
-        }
-
-        wait(for: [done, handlerRan], timeout: 2.0)
+        provider.finish(.success(testImageData))
+        wait(for: [done], timeout: 2)
     }
 }

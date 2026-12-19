@@ -55,8 +55,8 @@ class ImageProcessorTests: XCTestCase {
         for data in [testImageData, testImageGIFData] {
             for optionSet in optionSets {
                 let options = KingfisherParsedOptionsInfo(optionSet)
+                let decoded = try XCTUnwrap(DefaultImageProcessor.default.process(item: .data(data), options: options))
                 for processor in imageProcessors {
-                    let decoded = try XCTUnwrap(DefaultImageProcessor.default.process(item: .data(data), options: options))
                     let expected = try XCTUnwrap(processor.process(item: .image(decoded), options: options))
                     let actual = try XCTUnwrap(processor.process(item: .data(data), options: options))
                     XCTAssertEqual(actual.kf.scale, expected.kf.scale, processor.identifier)

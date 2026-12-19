@@ -647,13 +647,17 @@ final class HighDynamicRangeOptionTests: XCTestCase {
     }
 
     func testOptionUsesSeparateImagesForSharedDownload() async throws {
-        let url = testURLs[0]
+        let url = URL(string: "https://example.com/shared-hdr-\(UUID()).jpg")!
         let stub = heldStub(url, data: Data(fileName: "hdr-gainmap.jpg"))
         let manager = self.manager!
 
-        async let sdr = manager.retrieveImage(with: url)
-        async let hdr = manager.retrieveImage(with: url, options: [.preferHighDynamicRange])
-        await stub.waitForRequest()
+        // The first network request can start before the second child task subscribes.
+        let subscribed = expectation(description: "Both requests joined the download")
+        subscribed.expectedFulfillmentCount = 2
+        let modifier = DownloadStartObserver { _ in subscribed.fulfill() }
+        async let sdr = manager.retrieveImage(with: url, options: [.requestModifier(modifier)])
+        async let hdr = manager.retrieveImage(with: url, options: [.requestModifier(modifier), .preferHighDynamicRange])
+        await fulfillment(of: [subscribed], timeout: 3)
         stub.release()
 
         let (sdrResult, hdrResult) = try await (sdr, hdr)
