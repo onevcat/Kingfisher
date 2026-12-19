@@ -148,7 +148,7 @@ class UIButtonExtensionTests: XCTestCase, @unchecked Sendable {
 
     @MainActor func testCancelImageTask() {
         let exp = expectation(description: #function)
-        let url = testURLs[0]
+        let url = URL(string: "https://example.com/cancel-\(UUID()).png")!
         let stub = heldStub(url, data: testImageData)
 
         KF.url(url)
@@ -165,8 +165,9 @@ class UIButtonExtensionTests: XCTestCase, @unchecked Sendable {
     }
     
     @MainActor func testRetryForAnotherStateDoesNotReplaceCurrentImageTask() {
-        let normal = testURLs[0]
-        let selected = testURLs[1]
+        // A cancelled request from an earlier test can still reach URLProtocol.
+        let normal = URL(string: "https://example.com/normal-\(UUID()).png")!
+        let selected = URL(string: "https://example.com/selected-\(UUID()).png")!
         stub(normal, errorCode: 404)
         let pending = LockIsolated<(@Sendable (RetryDecision) -> Void)?>(nil)
         let ready = expectation(description: "Retry decision pending")
@@ -174,22 +175,24 @@ class UIButtonExtensionTests: XCTestCase, @unchecked Sendable {
             pending.setValue(callback)
             ready.fulfill()
         }
-        button.kf.setImage(with: normal, for: .normal, options: [.retryStrategy(retry)])
+        let finished = expectation(description: "Normal image loaded after retry")
+        button.kf.setImage(with: normal, for: .normal, options: [.retryStrategy(retry)], completionHandler: { result in
+            XCTAssertNotNil(result.value)
+            finished.fulfill()
+        })
         wait(for: [ready], timeout: 3)
+        guard let retryRequest = pending.value else { return }
 
         let retried = heldStub(normal, data: testImageData)
         let current = heldStub(selected, data: testImageData)
-        defer {
-            retried.release()
-            current.release()
-        }
+        defer { current.release() }
         let cancelled = expectation(description: "Selected image cancelled")
         button.kf.setImage(with: selected, for: .selected, completionHandler: { result in
             XCTAssertTrue(result.error?.isTaskCancelled == true, "Expected cancellation, got \(result)")
             cancelled.fulfill()
         })
         wait(for: [current.requestExpectation()], timeout: 3)
-        pending.value?(.retry(userInfo: nil))
+        retryRequest(.retry(userInfo: nil))
         wait(for: [retried.requestExpectation()], timeout: 3)
         // A task update queued on the main actor can arrive after the request starts.
         let settled = expectation(description: "Retry update delivered")
@@ -199,6 +202,8 @@ class UIButtonExtensionTests: XCTestCase, @unchecked Sendable {
         button.kf.cancelImageDownloadTask()
         wait(for: [cancelled, current.stoppedRequestExpectation()], timeout: 3)
         XCTAssertEqual(retried.stoppedRequestCount, 0)
+        retried.release()
+        wait(for: [finished], timeout: 3)
     }
 
     @MainActor func testCompletionForAnotherStateDoesNotClearCurrentBackgroundTask() {
@@ -226,7 +231,7 @@ class UIButtonExtensionTests: XCTestCase, @unchecked Sendable {
 
     @MainActor func testCancelBackgroundImageTask() {
         let exp = expectation(description: #function)
-        let url = testURLs[0]
+        let url = URL(string: "https://example.com/cancel-\(UUID()).png")!
         let stub = heldStub(url, data: testImageData)
 
         KF.url(url)

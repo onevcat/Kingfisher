@@ -628,12 +628,8 @@ final class ImmediateStopRetryStrategy: RetryStrategy, @unchecked Sendable {
 
 final class RecordingRetryStrategy: RetryStrategy, @unchecked Sendable {
 
-    let queue = DispatchQueue(label: "com.onevcat.KingfisherTests.RecordingRetryStrategy")
-    var _errors: [KingfisherError] = []
-    var errors: [KingfisherError] {
-        get { queue.sync { _errors } }
-        set { queue.sync { _errors = newValue } }
-    }
+    private let recordedErrors = LockIsolated<[KingfisherError]>([])
+    var errors: [KingfisherError] { recordedErrors.value }
 
     let decide: (RetryContext, @escaping @Sendable (RetryDecision) -> Void) -> Void
 
@@ -642,7 +638,7 @@ final class RecordingRetryStrategy: RetryStrategy, @unchecked Sendable {
     }
 
     func retry(context: RetryContext, retryHandler: @escaping @Sendable (RetryDecision) -> Void) {
-        errors.append(context.error)
+        recordedErrors.withValue { $0.append(context.error) }
         decide(context, retryHandler)
     }
 }
