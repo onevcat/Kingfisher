@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-<a href="https://github.com/onevcat/Kingfisher/actions?query=workflow%3Abuild"><img src="https://github.com/onevcat/kingfisher/workflows/build/badge.svg?branch=master"></a>
+<a href="https://github.com/onevcat/Kingfisher/actions/workflows/build.yaml"><img src="https://github.com/onevcat/Kingfisher/actions/workflows/build.yaml/badge.svg?branch=master"></a>
 <a href="https://swiftpackageindex.com/onevcat/Kingfisher/master/documentation/kingfisher"><img src="https://img.shields.io/badge/Swift-Doc-DE5C43.svg?style=flat"></a>
 <a href="https://github.com/onevcat/Kingfisher/releases"><img src="https://img.shields.io/github/v/tag/onevcat/Kingfisher.svg?color=blue&include_prereleases=&sort=semver"></a>
 <a href="https://swift.org/package-manager/"><img src="https://img.shields.io/badge/SPM-supported-DE5C43.svg?style=flat"></a>
