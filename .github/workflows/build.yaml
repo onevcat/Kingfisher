@@ -24,15 +24,17 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v6
+      - name: Check CI log formatting
+        run: /usr/bin/ruby Tests/Scripts/ci_log_test.rb
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: .ruby-version
           bundler-cache: true
       - name: Build Swift package
-        run: swift build --disable-index-store
+        run: ruby Scripts/ci-log.rb "Swift package" swift build --disable-index-store
       - name: Verify SwiftPM app integration and privacy manifest
-        run: bundle exec ruby Scripts/verify-spm-consumer.rb
+        run: ruby Scripts/ci-log.rb "SwiftPM consumer and privacy manifest" bundle exec ruby Scripts/verify-spm-consumer.rb
 
   build-framework:
     name: build (Xcode ${{ matrix.xcode }}, ${{ matrix.platforms.name }})
@@ -68,7 +70,8 @@ jobs:
           # Build the framework target directly so Xcode does not need a runtime.
           read -ra sdks <<< "$SDKS"
           for sdk in "${sdks[@]}"; do
-            xcodebuild -project Kingfisher.xcodeproj -target Kingfisher -configuration Debug -sdk "$sdk" \
+            ruby Scripts/ci-log.rb "Xcode ${{ matrix.xcode }} / $sdk" \
+              xcodebuild -project Kingfisher.xcodeproj -target Kingfisher -configuration Debug -sdk "$sdk" \
               ONLY_ACTIVE_ARCH=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES \
               SDK_STAT_CACHE_DIR="$PWD/build/DerivedData" \
               COMPILATION_CACHE_CAS_PATH="$PWD/build/DerivedData/CompilationCache.noindex" build
