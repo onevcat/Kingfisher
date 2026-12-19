@@ -21,6 +21,8 @@ status = Open3.popen2e({ "NSUnbufferedIO" => "YES" }, *ARGV) do |input, output, 
     line = line.scrub
     log << line
     case line
+    when /\ADestination '.*' resolved to (.+), platform=/
+      puts "Simulator  #{$1}"
     when /\A(Destination '|Test runner .* stayed suspended|The test runner did not start)/
       puts line
     when /\AVerified Kingfisher privacy manifest:/
@@ -53,13 +55,15 @@ begin
   formatted, result = Open3.capture2("xcbeautify", "--quiet", "--renderer", "github-actions", stdin_data: log)
   raise "xcbeautify exited with #{result}" unless result.success?
   formatted.lines.grep(/\A::(?:warning|error)\b/).uniq.each do |line|
-    line = line.sub("file=#{ENV.fetch('GITHUB_WORKSPACE', Dir.pwd)}/", "file=")
+    header, _, message = line.chomp.delete_prefix("::").partition("::")
+    header = header.sub("file=#{ENV.fetch('GITHUB_WORKSPACE', Dir.pwd)}/", "file=")
     # A failed attempt can produce an error even if the test passes on retry.
-    line = line.sub(/\A::error/, "::warning") if status.success?
-    annotations << line.sub(/\A::(\w+) (?:file=(.+?),line=(\d+)(?:,col=\d+)?)?::\s*/) do
-      [$1, ($2 && "#{$2}:#{$3}")].compact.join("  ") + "  "
-    end
-    puts line
+    header = header.sub(/\Aerror/, "warning") if status.success?
+    # GitHub strips the annotation header from downloaded logs, including the source location.
+    location = header.match(/file=(.+?),line=(\d+)(?:,col=(\d+))?/)
+    message = "#{location.captures.compact.join(':')}  #{message.lstrip}" if location
+    annotations << "#{header.split.first}  #{message}"
+    puts "::#{header}::#{message}"
   end
 rescue SystemCallError, RuntimeError => error
   warn "Cannot format diagnostics (#{error}). Showing the original output."

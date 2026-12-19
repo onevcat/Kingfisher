@@ -7,11 +7,11 @@ require "tempfile"
 class CILogTest < Minitest::Test
   SCRIPT = File.expand_path("../../Scripts/ci-log.rb", __dir__)
 
-  def replay(log, code: 0)
+  def replay(log, code: 0, env: {})
     Tempfile.create("summary") do |summary|
       settings = { "GITHUB_STEP_SUMMARY" => summary.path, "GITHUB_WORKSPACE" => "/project", "RUNNER_DEBUG" => nil }
       output, status = Open3.capture2e(
-        settings, RbConfig.ruby, SCRIPT, "Example",
+        settings.merge(env), RbConfig.ruby, SCRIPT, "Example",
         "/bin/bash", "-c", 'printf "%s" "$1" >&2; exit "$2"', "fixture", log, code.to_s
       )
       assert_equal code, status.exitstatus, output
@@ -32,7 +32,8 @@ class CILogTest < Minitest::Test
         Executed 3 tests, with 1 test skipped and 1 failure (0 unexpected) in 3.005 (3.006) seconds
       ** TEST SUCCEEDED **
     LOG
-    assert_includes output, "::warning file=Tests/Cache.swift,line=42"
+    assert_includes output, "::warning file=Tests/Cache.swift,line=42::Tests/Cache.swift:42"
+    assert_includes summary, "warning  Tests/Cache.swift:42"
     refute_includes output, "::error"
     assert_includes summary, "PASS"
     assert_includes summary, "2 tests, 1 skipped, 1 retry"
@@ -44,9 +45,15 @@ class CILogTest < Minitest::Test
 
   def test_failure_keeps_the_exit_status_and_source_location
     output, summary = replay("/project/Sources/Image.swift:7:9: error: Missing type\n", code: 65)
-    assert_includes output, "::error file=Sources/Image.swift,line=7"
+    assert_includes output, "::error file=Sources/Image.swift,line=7,col=9::Sources/Image.swift:7:9"
     assert_includes summary, "FAIL"
     assert_includes summary, "Missing type"
+  end
+
+  def test_missing_formatter_keeps_the_original_output
+    output, summary = replay("Original build output\n", env: { "PATH" => "/usr/bin:/bin" })
+    assert_includes output, "Original build output"
+    assert_includes summary, "PASS"
   end
 
   def test_unknown_failure_keeps_context_after_a_successful_build
