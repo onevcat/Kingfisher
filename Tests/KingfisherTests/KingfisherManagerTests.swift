@@ -795,6 +795,38 @@ class KingfisherManagerTests: XCTestCase {
         XCTAssertEqual(alternativeStub.requestCount, 0)
     }
 
+    func testAsyncCancellationStopsAlternativeAfterSynchronousOriginalProcessingFailure() async throws {
+        let manager = self.manager!
+        let original = testURLs[0]
+        let alternative = testURLs[1]
+        try await manager.cache.store(testImage, forKey: original.cacheKey, toDisk: false)
+        let download = heldStub(alternative, data: testImageData)
+        defer { download.release() }
+
+        // Reject the cached image inline so the alternative starts before the initial task is returned.
+        let processor = GeneralProcessor(identifier: "data-only") { item, options in
+            guard case .data = item else { return nil }
+            return DefaultImageProcessor.default.process(item: item, options: options)
+        }
+        let task = Task {
+            try await manager.retrieveImage(with: original, options: [
+                .processor(processor), .processingQueue(.untouch), .callbackQueue(.untouch),
+                .alternativeSources([.network(alternative)])
+            ])
+        }
+
+        await download.waitForRequest()
+        task.cancel()
+        await download.waitForStoppedRequest()
+        download.release()
+        do {
+            _ = try await task.value
+            XCTFail("The cancelled request delivered the alternative image.")
+        } catch let error as KingfisherError {
+            XCTAssertTrue(error.isTaskCancelled, "Expected cancellation, got \(error)")
+        }
+    }
+
     func testCancellingTaskStopsDownloadWhenCachedOriginalCannotBeProcessed() {
         let url = testURLs[0]
         let processor = SimpleProcessor()

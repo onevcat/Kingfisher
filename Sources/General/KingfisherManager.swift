@@ -218,17 +218,11 @@ public class KingfisherManager: @unchecked Sendable {
     ///   - completionHandler: Called when the image retrieval and setting are completed. This completion handler is 
     ///   invoked from the `options.callbackQueue`. If not specified, the main queue is used.
     ///
-    /// - Returns: A task representing the image download. If a download task is initiated for a ``Source/network(_:)`` resource,
-    ///            the started ``DownloadTask`` is returned; otherwise, `nil` is returned.
+    /// - Returns: A ``DownloadTask`` for a download, a provider load, an asynchronous cache check, or
+    ///   reprocessing a cached original. A direct cache hit with a synchronous cache check returns `nil`.
     ///
-    /// - Note: This method first checks whether the requested `resource` is already in the cache. If it is cached,
-    /// it returns `nil` and invokes the `completionHandler` after retrieving the cached image. Otherwise, it downloads
-    /// the `resource`, stores it in the cache, and then calls the `completionHandler`.
-    ///
-    /// If only the original image is cached and it has to be processed again by the
-    /// ``KingfisherOptionsInfoItem/processor(_:)``, a ``DownloadTask`` is returned so that the processing can be
-    /// cancelled. Calling ``DownloadTask/cancel()`` on it before the processing finishes makes the `completionHandler`
-    /// receive ``KingfisherError/RequestErrorReason/asyncTaskContextCancelled`` instead of the image.
+    /// If you cancel the task while the processor runs on a cached original, the processor finishes, but
+    /// Kingfisher discards the result and reports `KingfisherError.requestError(reason: .asyncTaskContextCancelled)`.
     ///
     @discardableResult
     public func retrieveImage(
@@ -260,17 +254,11 @@ public class KingfisherManager: @unchecked Sendable {
     ///   - completionHandler: Called when the image retrieval and setting are completed. This completion handler is
     ///   invoked from the `options.callbackQueue`. If not specified, the main queue is used.
     ///
-    /// - Returns: A task representing the image download. If a download task is initiated for a ``Source/network(_:)`` resource,
-    ///            the started ``DownloadTask`` is returned; otherwise, `nil` is returned.
+    /// - Returns: A ``DownloadTask`` for a download, a provider load, an asynchronous cache check, or
+    ///   reprocessing a cached original. A direct cache hit with a synchronous cache check returns `nil`.
     ///
-    /// - Note: This method first checks whether the requested `source` is already in the cache. If it is cached,
-    /// it returns `nil` and invokes the `completionHandler` after retrieving the cached image. Otherwise, it downloads
-    /// the `source`, stores it in the cache, and then calls the `completionHandler`.
-    ///
-    /// If only the original image is cached and it has to be processed again by the
-    /// ``KingfisherOptionsInfoItem/processor(_:)``, a ``DownloadTask`` is returned so that the processing can be
-    /// cancelled. Calling ``DownloadTask/cancel()`` on it before the processing finishes makes the `completionHandler`
-    /// receive ``KingfisherError/RequestErrorReason/asyncTaskContextCancelled`` instead of the image.
+    /// If you cancel the task while the processor runs on a cached original, the processor finishes, but
+    /// Kingfisher discards the result and reports `KingfisherError.requestError(reason: .asyncTaskContextCancelled)`.
     ///
     @discardableResult
     public func retrieveImage(
@@ -1448,13 +1436,9 @@ extension KingfisherManager {
     /// - Returns: The ``RetrieveImageResult`` containing the retrieved image object and cache type.
     /// - Throws: A ``KingfisherError`` if any issue occurred during the image retrieving progress.
     ///
-    /// - Note: This method first checks whether the requested `resource` is already in the cache. If it is cached,
-    /// it returns `nil` and invokes the `completionHandler` after retrieving the cached image. Otherwise, it downloads
-    /// the `resource`, stores it in the cache, and then calls the `completionHandler`.
-    ///
-    /// If only the original image is cached and it has to be processed again by the
-    /// ``KingfisherOptionsInfoItem/processor(_:)``, cancelling the Swift `Task` before the processing finishes makes
-    /// this method throw ``KingfisherError/RequestErrorReason/asyncTaskContextCancelled``.
+    /// - Note: If you cancel the Swift `Task` while the processor runs on a cached original, the processor
+    ///   finishes, but Kingfisher discards the result and throws
+    ///   `KingfisherError.requestError(reason: .asyncTaskContextCancelled)`.
     ///
     public func retrieveImage(
         with resource: any Resource,
@@ -1480,13 +1464,9 @@ extension KingfisherManager {
     /// - Returns: The ``RetrieveImageResult`` containing the retrieved image object and cache type.
     /// - Throws: A ``KingfisherError`` if any issue occurred during the image retrieving progress.
     ///
-    /// - Note: This method first checks whether the requested `source` is already in the cache. If it is cached,
-    /// it returns `nil` and invokes the `completionHandler` after retrieving the cached image. Otherwise, it downloads
-    /// the `source`, stores it in the cache, and then calls the `completionHandler`.
-    ///
-    /// If only the original image is cached and it has to be processed again by the
-    /// ``KingfisherOptionsInfoItem/processor(_:)``, cancelling the Swift `Task` before the processing finishes makes
-    /// this method throw ``KingfisherError/RequestErrorReason/asyncTaskContextCancelled``.
+    /// - Note: If you cancel the Swift `Task` while the processor runs on a cached original, the processor
+    ///   finishes, but Kingfisher discards the result and throws
+    ///   `KingfisherError.requestError(reason: .asyncTaskContextCancelled)`.
     ///
     public func retrieveImage(
         with source: Source,
@@ -1583,7 +1563,9 @@ extension KingfisherManager {
                     }
                     safeResume(with: .failure(error))
                 } else {
-                    task.setTask(downloadTask)
+                    // An inline failure can start a retry or an alternative before retrieveImage returns.
+                    // Keep the newer task reported by downloadTaskUpdated.
+                    task.setTask(downloadTask, onlyIfUnset: true)
                 }
             }
         } onCancel: {

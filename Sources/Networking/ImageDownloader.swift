@@ -246,13 +246,14 @@ final class CancellationDownloadTask: @unchecked Sendable {
     private var task: DownloadTask?
     private var isCancelled = false
 
-    func setTask(_ task: DownloadTask?) {
+    func setTask(_ task: DownloadTask?, onlyIfUnset: Bool = false) {
         guard let task else { return }
 
-        lock.lock()
-        self.task = task
-        let shouldCancel = isCancelled
-        lock.unlock()
+        let shouldCancel = lock.withLock {
+            if onlyIfUnset && self.task != nil { return false }
+            self.task = task
+            return isCancelled
+        }
 
         if shouldCancel { task.cancel() }
     }
