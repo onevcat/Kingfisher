@@ -236,6 +236,237 @@ class ImageViewExtensionTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(KingfisherManager.shared.cache.imageCachedType(forKey: url.cacheKey).cached)
     }
 
+    // A retry starts a new download task. `cancelDownloadTask()` has to reach it, as it does for image views.
+    @MainActor func testTextAttachmentCancelStopsRetriedDownload() {
+        let completion = expectation(description: #function)
+        let url = URL(string: "https://kingfisher.test/attachment-retry-\(UUID().uuidString)")!
+        stub(url, errorCode: 404)
+        let retriedStub = LockIsolated<NetworkStub?>(nil)
+        let delayRetry = DelayRetryStrategy(maxRetryCount: 3, retryInterval: .seconds(0))
+        let retry = RecordingRetryStrategy { context, retryHandler in
+            if context.retriedCount == 0 {
+                // Hold the retried request so it is still in flight when the download is cancelled.
+                retriedStub.setValue(heldStub(url, data: testImageData))
+            }
+            delayRetry.retry(context: context, retryHandler: retryHandler)
+        }
+
+        let attachment = NSTextAttachment()
+        let attributedView = KFCrossPlatformView()
+        attachment.kf.setImage(
+            with: url,
+            attributedView: attributedView,
+            options: [.retryStrategy(retry)],
+            completionHandler: { result in
+                XCTAssertTrue(result.error?.isTaskCancelled ?? false, "Expected a cancellation, got: \(result)")
+                completion.fulfill()
+            }
+        )
+
+        let retried = expectation(description: "The retried request is in flight")
+        poll(until: { retriedStub.value?.requestCount == 1 }) { retried.fulfill() }
+        wait(for: [retried], timeout: 3)
+        attachment.kf.cancelDownloadTask()
+
+        wait(for: [completion], timeout: 3)
+        if let retriedStub = retriedStub.value {
+            wait(for: [retriedStub.stoppedRequestExpectation()], timeout: 3)
+        }
+    }
+
+    // A loading replaced by a new `setImage` can still start a retry later. Its task must not replace the task of the
+    // current loading, or `cancelDownloadTask()` would stop the wrong download.
+    @MainActor func testTextAttachmentRetryOfReplacedLoadingDoesNotReplaceCurrentTask() {
+        let attachment = NSTextAttachment()
+        let attributedView = KFCrossPlatformView()
+        assertRetryOfReplacedLoadingDoesNotReplaceCurrentTask(
+            setImage: { url, options, completion in
+                attachment.kf.setImage(
+                    with: url, attributedView: attributedView, options: options, completionHandler: completion)
+            },
+            cancel: { attachment.kf.cancelDownloadTask() }
+        )
+    }
+
+    @MainActor func testImageViewRetryOfReplacedLoadingDoesNotReplaceCurrentTask() {
+        let imageView = self.imageView!
+        assertRetryOfReplacedLoadingDoesNotReplaceCurrentTask(
+            setImage: { url, options, completion in
+                imageView.kf.setImage(with: url, options: options, completionHandler: completion)
+            },
+            cancel: { imageView.kf.cancelDownloadTask() }
+        )
+    }
+
+    // Buttons and other image components share this code path.
+    @MainActor func testImageComponentRetryOfReplacedLoadingDoesNotReplaceCurrentTask() {
+        let component = TestImageComponent()
+        assertRetryOfReplacedLoadingDoesNotReplaceCurrentTask(
+            setImage: { url, options, completion in
+                component.kf.setImage(with: .network(url), options: options, completionHandler: completion)
+            },
+            cancel: { component.kf.cancelDownloadTask() }
+        )
+    }
+
+    // A request modifier that rejects the first URL fails it at once, so the alternative source starts before
+    // `setImage` returns. `cancelDownloadTask()` has to reach that download.
+    @MainActor func testImageViewCancelStopsAlternativeSourceStartedBeforeSetImageReturns() {
+        let imageView = self.imageView!
+        assertCancelStopsAlternativeSourceStartedBeforeSetImageReturns(
+            setImage: { url, options, completion in
+                imageView.kf.setImage(with: url, options: options, completionHandler: completion)
+            },
+            cancel: { imageView.kf.cancelDownloadTask() }
+        )
+    }
+
+    @MainActor func testTextAttachmentCancelStopsAlternativeSourceStartedBeforeSetImageReturns() {
+        let attachment = NSTextAttachment()
+        let attributedView = KFCrossPlatformView()
+        assertCancelStopsAlternativeSourceStartedBeforeSetImageReturns(
+            setImage: { url, options, completion in
+                attachment.kf.setImage(
+                    with: url, attributedView: attributedView, options: options, completionHandler: completion)
+            },
+            cancel: { attachment.kf.cancelDownloadTask() }
+        )
+    }
+
+    @MainActor func testImageComponentCanCancelAnInlineAlternativeImmediately() {
+        let component = TestImageComponent()
+        let original = testURLs[0]
+        let alternative = testURLs[1]
+        let download = heldStub(alternative, data: testImageData)
+        let cancelled = expectation(description: #function)
+        component.kf.setImage(with: .network(original), options: [
+            .requestModifier(AnyModifier { $0.url == original ? nil : $0 }),
+            .alternativeSources([.network(alternative)])
+        ], completionHandler: { result in
+            XCTAssertTrue(result.error?.isTaskCancelled == true, "Expected cancellation, got \(result)")
+            cancelled.fulfill()
+        })
+
+        // Do not yield the main thread between setImage and cancelDownloadTask.
+        component.kf.cancelDownloadTask()
+        download.release()
+        wait(for: [cancelled], timeout: 3)
+        XCTAssertNil(component.image)
+    }
+
+    @MainActor func testCancelAlternativeAfterRejectedOriginalCacheFallback() {
+        assertCancelAlternativeAfterRejectedFallback(options: [.processingQueue(.untouch)])
+    }
+
+    @MainActor func testCancelAlternativeAfterRejectedOriginalCacheFallbackWithAsyncCacheCheck() {
+        assertCancelAlternativeAfterRejectedFallback(options: [.processingQueue(.untouch), .asyncCacheTypeCheck])
+    }
+
+    @MainActor func testCancelAlternativeAfterBackgroundCacheFallback() {
+        let queue = OperationQueue()
+        assertCancelAlternativeAfterRejectedFallback(options: [.processingQueue(.operationQueue(queue))]) {
+            // Let the failed request and its task update both reach the main queue before it drains.
+            queue.waitUntilAllOperationsAreFinished()
+        }
+    }
+
+    @MainActor private func assertCancelAlternativeAfterRejectedFallback(
+        options: KingfisherOptionsInfo, afterStart: () -> Void = {}
+    ) {
+        let original = testURLs[0]
+        let alternative = testURLs[1]
+        let stored = expectation(description: "Corrupt original stored")
+        KingfisherManager.shared.cache.storeToDisk(Data("invalid".utf8), forKey: original.cacheKey) { _ in
+            stored.fulfill()
+        }
+        wait(for: [stored], timeout: 3)
+
+        let download = heldStub(alternative, data: testImageData)
+        defer { download.release() }
+        let cancelled = expectation(description: #function)
+        imageView.kf.setImage(with: original, options: [
+            .processor(SimpleProcessor()), .loadDiskFileSynchronously,
+            .requestModifier(AnyModifier { $0.url == original ? nil : $0 }),
+            .alternativeSources([.network(alternative)])
+        ] + options, completionHandler: { result in
+            XCTAssertTrue(result.error?.isTaskCancelled == true, "Expected cancellation, got \(result)")
+            cancelled.fulfill()
+        })
+
+        afterStart()
+        wait(for: [download.requestExpectation()], timeout: 3)
+        imageView.kf.cancelDownloadTask()
+        wait(for: [cancelled, download.stoppedRequestExpectation()], timeout: 3)
+        XCTAssertNil(imageView.image)
+    }
+
+    @MainActor private func assertCancelStopsAlternativeSourceStartedBeforeSetImageReturns(
+        setImage: (URL, KingfisherOptionsInfo, @escaping @MainActor @Sendable (Result<RetrieveImageResult, KingfisherError>) -> Void) -> Void,
+        cancel: () -> Void,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let originalURL = URL(string: "https://kingfisher.test/rejected-\(UUID().uuidString)")!
+        let alternativeURL = URL(string: "https://kingfisher.test/alternative-\(UUID().uuidString)")!
+        let alternativeStub = heldStub(alternativeURL, data: testImageData)
+        let modifier = AnyModifier { $0.url == originalURL ? nil : $0 }
+        let cancelled = expectation(description: "The alternative loading reports the cancellation")
+        setImage(originalURL, [.requestModifier(modifier), .alternativeSources([.network(alternativeURL)])], { result in
+            XCTAssertTrue(result.error?.isTaskCancelled ?? false, "Expected a cancellation, got: \(result)",
+                          file: file, line: line)
+            cancelled.fulfill()
+        })
+        wait(for: [alternativeStub.requestExpectation()], timeout: 3)
+
+        cancel()
+        wait(for: [cancelled, alternativeStub.stoppedRequestExpectation()], timeout: 3)
+    }
+
+    @MainActor private func assertRetryOfReplacedLoadingDoesNotReplaceCurrentTask(
+        setImage: (URL, KingfisherOptionsInfo, @escaping @MainActor @Sendable (Result<RetrieveImageResult, KingfisherError>) -> Void) -> Void,
+        cancel: () -> Void,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let replacedURL = URL(string: "https://kingfisher.test/replaced-\(UUID().uuidString)")!
+        stub(replacedURL, errorCode: 404)
+        let pendingRetry = LockIsolated<(@Sendable (RetryDecision) -> Void)?>(nil)
+        let replacedRetriedStub = LockIsolated<NetworkStub?>(nil)
+        let retry = RecordingRetryStrategy { _, retryHandler in
+            // Keep the decision until the loading has been replaced.
+            replacedRetriedStub.setValue(heldStub(replacedURL, data: testImageData))
+            pendingRetry.setValue(retryHandler)
+        }
+        setImage(replacedURL, [.retryStrategy(retry)], { _ in })
+        let failed = expectation(description: "The replaced loading waits for its retry decision")
+        poll(until: { pendingRetry.value != nil }) { failed.fulfill() }
+        wait(for: [failed], timeout: 3)
+
+        let currentURL = URL(string: "https://kingfisher.test/current-\(UUID().uuidString)")!
+        let currentStub = heldStub(currentURL, data: testImageData)
+        let currentCancelled = expectation(description: "The current loading reports the cancellation")
+        setImage(currentURL, [], { result in
+            XCTAssertTrue(result.error?.isTaskCancelled ?? false, "Expected a cancellation, got: \(result)",
+                          file: file, line: line)
+            currentCancelled.fulfill()
+        })
+        wait(for: [currentStub.requestExpectation()], timeout: 3)
+
+        pendingRetry.value?(.retry(userInfo: nil))
+        if let replacedRetriedStub = replacedRetriedStub.value {
+            wait(for: [replacedRetriedStub.requestExpectation()], timeout: 3)
+        }
+        // Let the task update of the replaced loading reach the main queue.
+        let settled = expectation(description: "Main queue settled")
+        DispatchQueue.main.async { settled.fulfill() }
+        wait(for: [settled], timeout: 3)
+
+        cancel()
+        wait(for: [currentCancelled, currentStub.stoppedRequestExpectation()], timeout: 3)
+        XCTAssertEqual(replacedRetriedStub.value?.stoppedRequestCount, 0, file: file, line: line)
+        replacedRetriedStub.value?.release()
+    }
+
     #if canImport(PhotosUI) && !os(watchOS)
     @MainActor func testLivePhotoViewNotRetainedByInFlightDownload() {
         let completion = expectation(description: #function)

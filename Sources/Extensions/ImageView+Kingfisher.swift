@@ -331,11 +331,16 @@ extension KingfisherWrapper where Base: KFCrossPlatformImageView {
         // See https://github.com/onevcat/Kingfisher/issues/2313
         let weakBase = WeakBox(base)
 
+        imageTask = nil
         let task = KingfisherManager.shared.retrieveImage(
             with: source,
             options: finalOptions,
             downloadTaskUpdated: { task in
-                CallbackQueueMain.currentOrAsync { weakBase.value?.kf.imageTask = task }
+                CallbackQueueMain.currentOrAsync {
+                    // A replaced loading can still start a retry, and its task must not replace the current one.
+                    guard let base = weakBase.value, base.kf.taskIdentifier == issuedIdentifier else { return }
+                    base.kf.imageTask = task
+                }
             },
             progressiveImageSetter: { weakBase.value?.image = $0 },
             referenceTaskIdentifierChecker: { !token.isCancelled },
@@ -390,7 +395,11 @@ extension KingfisherWrapper where Base: KFCrossPlatformImageView {
                 }
             }
         )
-        imageTask = task
+        // A source that fails at once can start an alternative source before `retrieveImage` returns. Its task is
+        // already reported through `downloadTaskUpdated`, so the returned value must not replace it.
+        if taskIdentifier == issuedIdentifier, imageTask == nil {
+            imageTask = task
+        }
         return task
     }
 

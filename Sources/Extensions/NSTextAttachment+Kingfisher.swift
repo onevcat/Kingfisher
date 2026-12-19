@@ -198,9 +198,17 @@ extension KingfisherWrapper where Base: NSTextAttachment {
         let weakBase = WeakBox(base)
         let weakAttributedView = WeakBox(attributedView())
 
+        imageTask = nil
         let task = KingfisherManager.shared.retrieveImage(
             with: source,
             options: finalOptions,
+            downloadTaskUpdated: { task in
+                CallbackQueueMain.currentOrAsync {
+                    // A replaced loading can still start a retry, and its task must not replace the current one.
+                    guard let base = weakBase.value, base.kf.taskIdentifier == issuedIdentifier else { return }
+                    base.kf.imageTask = task
+                }
+            },
             progressiveImageSetter: { weakBase.value?.image = $0 },
             referenceTaskIdentifierChecker: { !token.isCancelled },
             completionHandler: { result in
@@ -247,7 +255,11 @@ extension KingfisherWrapper where Base: NSTextAttachment {
             }
         )
 
-        imageTask = task
+        // A source that fails at once can start an alternative source before `retrieveImage` returns. Its task is
+        // already reported through `downloadTaskUpdated`, so the returned value must not replace it.
+        if taskIdentifier == issuedIdentifier, imageTask == nil {
+            imageTask = task
+        }
         return task
     }
 
