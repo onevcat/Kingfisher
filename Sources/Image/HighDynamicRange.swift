@@ -158,6 +158,17 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
         #endif
     }
 
+    /// Whether the platform can show an image as HDR. watchOS cannot.
+    ///
+    /// Do not replace it with a local constant: the compiler then warns about code that is never executed on watchOS.
+    static var showsHighDynamicRange: Bool {
+        #if os(watchOS)
+        return false
+        #else
+        return true
+        #endif
+    }
+
     /// Decodes `data` with the gain map applied, if it has one.
     ///
     /// The result is marked with ``prefersHighDynamicRange``, so that the following steps keep the HDR content.
