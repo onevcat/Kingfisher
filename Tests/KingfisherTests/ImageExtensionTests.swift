@@ -150,6 +150,15 @@ class ImageExtensionTests: XCTestCase {
         XCTAssertEqual(resizeImage.size.height, 50)
     }
     
+    func testAspectFitDoesNotRoundShortSideToZero() {
+        let target = CGSize(width: 300, height: 300)
+        let tall = CGSize(width: 1, height: 10_000)
+        let wide = CGSize(width: 10_000, height: 1)
+
+        XCTAssertEqual(tall.kf.resize(to: target, for: .aspectFit), CGSize(width: 1, height: 300))
+        XCTAssertEqual(wide.kf.resize(to: target, for: .aspectFit), CGSize(width: 300, height: 1))
+    }
+
     func testSizeConstraintByAnchor() {
         let size = CGSize(width: 100, height: 100)
         
