@@ -163,6 +163,22 @@ class ImageProcessorTests: XCTestCase {
         #endif
     }
 
+    func testAspectFitProducesCroppableImageForExtremeAspectRatio() throws {
+        let red: [UInt8] = [255, 0, 0, 255]
+        let image = KFCrossPlatformImage.fromPixels(Array(repeating: [red], count: 10_000))
+        let options = KingfisherParsedOptionsInfo(nil)
+        let resize = ResizingImageProcessor(referenceSize: CGSize(width: 300, height: 300), mode: .aspectFit)
+
+        let resized = try XCTUnwrap(resize.process(item: .image(image), options: options))
+        _ = try XCTUnwrap(resized.kf.cgImage)
+        XCTAssertEqual(resized.size, CGSize(width: 1, height: 300))
+
+        let crop = CroppingImageProcessor(size: CGSize(width: 1, height: 100))
+        let cropped = try XCTUnwrap(crop.process(item: .image(resized), options: options))
+        XCTAssertEqual(cropped.size, CGSize(width: 1, height: 100))
+        XCTAssertEqual(cropped.rgbaPixel(x: 0, y: 50), red)
+    }
+
     // Issue 2097. https://github.com/onevcat/Kingfisher/issues/2097
     func testCroppingAfterResizingUsesResizedSize() throws {
         // A 64x64 image with a red 48x48 center and a blue border. After resizing to 32x32 the red area is
