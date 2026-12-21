@@ -182,7 +182,7 @@ Alternatively, you can follow either of the methods below.
 
 #### Swift Package Manager
 
-- File > Swift Packages > Add Package Dependency
+- In Xcode, use the **File** menu to [add a package dependency](https://developer.apple.com/documentation/xcode/adding-package-dependencies-to-your-app).
 - Add `https://github.com/onevcat/Kingfisher.git`
 - Select "Up to Next Major" with "8.0.0"
 
