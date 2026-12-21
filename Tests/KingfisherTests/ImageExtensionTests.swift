@@ -150,6 +150,15 @@ class ImageExtensionTests: XCTestCase {
         XCTAssertEqual(resizeImage.size.height, 50)
     }
     
+    func testAspectFitDoesNotRoundShortSideToZero() {
+        let target = CGSize(width: 300, height: 300)
+        let tall = CGSize(width: 1, height: 10_000)
+        let wide = CGSize(width: 10_000, height: 1)
+
+        XCTAssertEqual(tall.kf.resize(to: target, for: .aspectFit), CGSize(width: 1, height: 300))
+        XCTAssertEqual(wide.kf.resize(to: target, for: .aspectFit), CGSize(width: 300, height: 1))
+    }
+
     func testSizeConstraintByAnchor() {
         let size = CGSize(width: 100, height: 100)
         
@@ -702,6 +711,7 @@ final class AnimatedImageViewAnimatorTests: XCTestCase {
         typealias Animator = AnimatedImageView.Animator
         let wide = CGSize(width: 800, height: 200)
         let target = CGSize(width: 120, height: 120)
+        let square = CGSize(width: 300, height: 300)
 
         #if os(macOS)
         let fill: KFCrossPlatformContentMode = .scaleAxesIndependently
@@ -730,11 +740,23 @@ final class AnimatedImageViewAnimatorTests: XCTestCase {
             .limited(CGSize(width: 120, height: 30))
         )
         XCTAssertEqual(
+            Animator.frameSizing(
+                imageSize: CGSize(width: 1, height: 10_000), targetSize: square, contentMode: fit, needsPrescaling: true
+            ),
+            .limited(CGSize(width: 1, height: 300))
+        )
+        XCTAssertEqual(
+            Animator.frameSizing(
+                imageSize: CGSize(width: 10_000, height: 1), targetSize: square, contentMode: fit, needsPrescaling: true
+            ),
+            .limited(CGSize(width: 300, height: 1))
+        )
+        XCTAssertEqual(
             Animator.frameSizing(imageSize: wide, targetSize: target, contentMode: unscaled, needsPrescaling: true),
             .original
         )
         XCTAssertEqual(
-            Animator.frameSizing(imageSize: wide, targetSize: CGSize(width: 300, height: 300), contentMode: fill, needsPrescaling: true),
+            Animator.frameSizing(imageSize: wide, targetSize: square, contentMode: fill, needsPrescaling: true),
             .original
         )
         XCTAssertEqual(

@@ -1171,7 +1171,8 @@ extension AnimatedImageView.Animator {
         guard targetSize.width > 0, targetSize.height > 0 else { return .pending }
 
         let drawnSize = fillsTarget ? imageSize.kf.filling(targetSize) : imageSize.kf.constrained(targetSize)
-        guard drawnSize.width < imageSize.width, drawnSize.height < imageSize.height else { return .original }
+        // The long side can still shrink when the short side is already one pixel.
+        guard drawnSize.width < imageSize.width || drawnSize.height < imageSize.height else { return .original }
         return .limited(CGSize(width: max(drawnSize.width, 1), height: max(drawnSize.height, 1)))
     }
 

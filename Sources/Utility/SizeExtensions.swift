@@ -49,14 +49,19 @@ extension KingfisherWrapper where Base == CGSize {
     /// Returns a size by resizing the `base` size to make it aspect-fit the given `size`.
     ///
     /// - Parameter size: The size in which the `base` should fit.
-    /// - Returns: The size that fits the `base` within the input `size`, while keeping the `base` aspect.
+    /// - Returns: The aspect-fit size, or `.zero` if either target dimension is non-positive.
+    ///   The rounded dimension is at least one point unless the corresponding target dimension is smaller.
+    ///   For very wide or tall images, this may change the aspect ratio.
     public func constrained(_ size: CGSize) -> CGSize {
+        guard size.width > 0, size.height > 0 else { return .zero }
+
+        // Rounding can collapse the short side to zero. Keep it positive without exceeding the target.
         let aspectWidth = round(aspectRatio * size.height)
-        let aspectHeight = round(size.width / aspectRatio)
-        
-        return aspectWidth > size.width ?
-            CGSize(width: size.width, height: aspectHeight) :
-            CGSize(width: aspectWidth, height: size.height)
+        if aspectWidth > size.width {
+            let aspectHeight = round(size.width / aspectRatio)
+            return CGSize(width: size.width, height: min(size.height, max(1, aspectHeight)))
+        }
+        return CGSize(width: min(size.width, max(1, aspectWidth)), height: size.height)
     }
     
     /// Returns a size by resizing the `base` size to make it aspect-fill the given `size`.
