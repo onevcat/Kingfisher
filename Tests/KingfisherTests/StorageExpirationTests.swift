@@ -46,6 +46,11 @@ class StorageExpirationTests: XCTestCase {
         XCTAssertFalse(e.isExpired)
     }
     
+    func testZeroDurationIsAlreadyExpired() {
+        XCTAssertTrue(StorageExpiration.seconds(0).isExpired)
+        XCTAssertTrue(StorageExpiration.days(0).isExpired)
+    }
+
     func testExpirationDays() {
         let e = StorageExpiration.days(1)
         let oneDayInSecond = TimeInterval(TimeConstants.secondsInOneDay)
