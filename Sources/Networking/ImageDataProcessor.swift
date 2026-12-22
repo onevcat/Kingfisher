@@ -47,6 +47,22 @@ private enum ProcessingQueueKey: Hashable {
     }
 }
 
+private struct ProcessedImageKey: Hashable {
+    /// The cache identifier also tells whether the image is decoded as HDR.
+    let processorIdentifier: String
+    /// The bit pattern of the scale, so that every value including `nan` is equal to itself.
+    let scale: UInt64
+    let preloadAllAnimationData: Bool
+    let onlyLoadFirstFrame: Bool
+
+    init(_ options: KingfisherParsedOptionsInfo) {
+        self.processorIdentifier = options.cacheProcessorIdentifier
+        self.scale = Double(options.scaleFactor).bitPattern
+        self.preloadAllAnimationData = options.preloadAllAnimationData
+        self.onlyLoadFirstFrame = options.onlyLoadFirstFrame
+    }
+}
+
 final class ImageDataProcessor: Sendable {
     private let data: Data
     private let callbacks: [SessionDataTask.TaskCallback]
@@ -80,15 +96,14 @@ final class ImageDataProcessor: Sendable {
     }
 
     private func doProcess(_ callbacks: [SessionDataTask.TaskCallback]) {
-        var processedImages = [String: KFCrossPlatformImage]()
+        var processedImages = [ProcessedImageKey: KFCrossPlatformImage]()
         for callback in callbacks {
             let processor = callback.options.processor
-            // The cache identifier also tells whether the image is decoded as HDR.
-            let identifier = callback.options.cacheProcessorIdentifier
-            var image = processedImages[identifier]
+            let key = ProcessedImageKey(callback.options)
+            var image = processedImages[key]
             if image == nil {
                 image = processor.process(item: .data(data), options: callback.options)
-                processedImages[identifier] = image
+                processedImages[key] = image
             }
 
             let result: Result<KFCrossPlatformImage, KingfisherError>
