@@ -881,6 +881,124 @@ class ImageDownloaderTests: XCTestCase {
         XCTAssertTrue(processedOn.value.contains(second))
     }
 
+    func testSharedDownloadRespectsScaleFactor() {
+        let url = URL(string: "https://example.com/\(#function)-\(UUID()).png")!
+        let stub = heldStub(url, data: testImageData)
+        let completed = expectation(description: #function)
+        completed.expectedFulfillmentCount = 2
+
+        let widths = LockIsolated<[String: Int]>([:])
+        let scales = LockIsolated<[String: CGFloat]>([:])
+        let processor = DownsamplingImageProcessor(size: CGSize(width: 20, height: 20))
+
+        for (name, scale) in [("1x", CGFloat(1.0)), ("2x", CGFloat(2.0))] {
+            let options: KingfisherOptionsInfo = [.processor(processor), .scaleFactor(scale)]
+            downloader.downloadImage(with: url, options: options) { result in
+                let image = result.value?.image
+                XCTAssertNotNil(image)
+                widths.withValue { $0[name] = image?.kf.cgImage?.width ?? -1 }
+                scales.withValue { $0[name] = image?.kf.scale ?? -1 }
+                completed.fulfill()
+            }
+        }
+
+        stub.release()
+        waitForExpectations(timeout: 3)
+        XCTAssertEqual(stub.requestCount, 1)
+        XCTAssertEqual(widths.value["1x"], 20)
+        XCTAssertEqual(widths.value["2x"], 40)
+        #if os(iOS) || os(tvOS) || os(visionOS)
+        XCTAssertEqual(scales.value["1x"], 1.0)
+        XCTAssertEqual(scales.value["2x"], 2.0)
+        #endif
+    }
+
+    func testSharedDownloadRespectsOnlyLoadFirstFrame() {
+        let url = URL(string: "https://example.com/\(#function)-\(UUID()).gif")!
+        let stub = heldStub(url, data: testImageGIFData)
+        let completed = expectation(description: #function)
+        completed.expectedFulfillmentCount = 2
+
+        let onlyFirstFrame = LockIsolated<[String: Bool]>([:])
+        let hasFrameSource = LockIsolated<[String: Bool]>([:])
+        let frameCounts = LockIsolated<[String: Int]>([:])
+        let imageCounts = LockIsolated<[String: Int]>([:])
+
+        let requests: [(String, KingfisherOptionsInfo)] = [
+            ("first", [.onlyLoadFirstFrame]),
+            ("all", .empty)
+        ]
+        for (name, options) in requests {
+            downloader.downloadImage(with: url, options: options) { result in
+                let image = result.value?.image
+                XCTAssertNotNil(image)
+                if let value = image?.kf.imageCreatingOptions?.onlyFirstFrame {
+                    onlyFirstFrame.withValue { $0[name] = value }
+                }
+                hasFrameSource.withValue { $0[name] = image?.kf.frameSource != nil }
+                frameCounts.withValue { $0[name] = image?.kf.imageFrameCount ?? -1 }
+                imageCounts.withValue { $0[name] = image?.kf.images?.count ?? -1 }
+                completed.fulfill()
+            }
+        }
+
+        stub.release()
+        waitForExpectations(timeout: 3)
+        XCTAssertEqual(stub.requestCount, 1)
+        XCTAssertEqual(onlyFirstFrame.value["first"], true)
+        XCTAssertEqual(onlyFirstFrame.value["all"], false)
+        #if os(macOS)
+        XCTAssertEqual(imageCounts.value["first"], -1)
+        XCTAssertEqual(imageCounts.value["all"], 8)
+        #else
+        XCTAssertEqual(hasFrameSource.value["first"], false)
+        XCTAssertEqual(hasFrameSource.value["all"], true)
+        XCTAssertEqual(frameCounts.value["first"], 8)
+        XCTAssertEqual(frameCounts.value["all"], 8)
+        #endif
+    }
+
+    func testSharedDownloadRespectsPreloadAllAnimationData() {
+        let url = URL(string: "https://example.com/\(#function)-\(UUID()).gif")!
+        let stub = heldStub(url, data: testImageGIFData)
+        let completed = expectation(description: #function)
+        completed.expectedFulfillmentCount = 2
+
+        let preloadAll = LockIsolated<[String: Bool]>([:])
+        let hasImageSource = LockIsolated<[String: Bool]>([:])
+        let imageCounts = LockIsolated<[String: Int]>([:])
+
+        let requests: [(String, KingfisherOptionsInfo)] = [
+            ("default", .empty),
+            ("preload", [.preloadAllAnimationData])
+        ]
+        for (name, options) in requests {
+            downloader.downloadImage(with: url, options: options) { result in
+                let image = result.value?.image
+                XCTAssertNotNil(image)
+                if let value = image?.kf.imageCreatingOptions?.preloadAll {
+                    preloadAll.withValue { $0[name] = value }
+                }
+                #if os(iOS) || os(tvOS) || os(visionOS)
+                hasImageSource.withValue { $0[name] = image?.kf.imageSource != nil }
+                #endif
+                imageCounts.withValue { $0[name] = image?.kf.images?.count ?? -1 }
+                completed.fulfill()
+            }
+        }
+
+        stub.release()
+        waitForExpectations(timeout: 3)
+        XCTAssertEqual(stub.requestCount, 1)
+        XCTAssertEqual(preloadAll.value["default"], false)
+        XCTAssertEqual(preloadAll.value["preload"], true)
+        #if os(iOS) || os(tvOS) || os(visionOS)
+        XCTAssertEqual(hasImageSource.value["default"], true)
+        XCTAssertEqual(hasImageSource.value["preload"], false)
+        XCTAssertEqual(imageCounts.value["preload"], 8)
+        #endif
+    }
+
     func testDownloadedDataCouldBeModified() {
         let exp = expectation(description: #function)
         
