@@ -487,7 +487,9 @@ public enum DiskStorage {
 
             let urls = try allFileURLs(for: propertyKeys)
             var pendings: [FileMeta] = urls.compactMap { fileURL in
-                guard let meta = try? FileMeta(fileURL: fileURL, resourceKeys: keys) else {
+                guard let meta = try? FileMeta(fileURL: fileURL, resourceKeys: keys),
+                      !meta.isDirectory else
+                {
                     return nil
                 }
                 return meta
@@ -508,12 +510,15 @@ public enum DiskStorage {
         /// Gets the total file size of the cache folder in bytes.
         /// - Throws: An error during enumerating the storage directory, or if the storage is not ready.
         public func totalSize() throws -> UInt {
-            let propertyKeys: [URLResourceKey] = [.fileSizeKey]
+            let propertyKeys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey]
             let urls = try allFileURLs(for: propertyKeys)
             let keys = Set(propertyKeys)
             let totalSize: UInt = urls.reduce(0) { size, fileURL in
                 do {
                     let meta = try FileMeta(fileURL: fileURL, resourceKeys: keys)
+                    if meta.isDirectory {
+                        return size
+                    }
                     return size + UInt(meta.fileSize)
                 } catch {
                     return size
