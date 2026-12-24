@@ -249,5 +249,28 @@ class ImageDataProviderTests: XCTestCase {
         
         XCTAssertTrue(syncCalled)
     }
+
+    func testBase64ImageDataProviderWithLineBreaks() {
+        let base64String = testImageData.base64EncodedString(options: .lineLength76Characters)
+        let provider = Base64ImageDataProvider(base64String: base64String, cacheKey: "123")
+        var syncCalled = false
+        provider.data { result in
+            XCTAssertEqual(result.value, testImageData)
+            syncCalled = true
+        }
+
+        XCTAssertTrue(syncCalled)
+    }
+
+    func testBase64ImageDataProviderWithInvalidString() {
+        let provider = Base64ImageDataProvider(base64String: "abc", cacheKey: "123")
+        var syncCalled = false
+        provider.data { result in
+            XCTAssertEqual((result.error as? URLError)?.code, .cannotDecodeContentData)
+            syncCalled = true
+        }
+
+        XCTAssertTrue(syncCalled)
+    }
     
 }

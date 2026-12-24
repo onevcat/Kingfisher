@@ -217,7 +217,10 @@ public struct Base64ImageDataProvider: ImageDataProvider {
     public var cacheKey: String
 
     public func data(handler: (Result<Data, any Error>) -> Void) {
-        let data = Data(base64Encoded: base64String)!
+        guard let data = Data(base64Encoded: base64String, options: .ignoreUnknownCharacters) else {
+            handler(.failure(URLError(.cannotDecodeContentData)))
+            return
+        }
         handler(.success(data))
     }
 }
