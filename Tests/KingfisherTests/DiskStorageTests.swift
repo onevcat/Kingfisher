@@ -328,6 +328,52 @@ class DiskStorageTests: XCTestCase {
         XCTAssertTrue(urls.count > 0)
     }
 
+    func testRemoveSizeExceededSkipsSubdirectoryContainingFiles() throws {
+        let fileManager = FileManager.default
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let subdirURL = storage.directoryURL.appendingPathComponent("subdir", isDirectory: true)
+        try fileManager.createDirectory(at: subdirURL, withIntermediateDirectories: true)
+
+        let nestedURL = subdirURL.appendingPathComponent("nested")
+        try Data("1234".utf8).write(to: nestedURL)
+        try fileManager.setAttributes([.creationDate: now.addingTimeInterval(-10)], ofItemAtPath: nestedURL.path)
+
+        try storage.store(value: "12", forKey: "top")
+        let topURL = storage.cacheFileURL(forKey: "top")
+        try fileManager.setAttributes([.creationDate: now.addingTimeInterval(-1)], ofItemAtPath: topURL.path)
+
+        // Set directory creationDate after writing its child so the directory stays strictly older.
+        try fileManager.setAttributes([.creationDate: now.addingTimeInterval(-20)], ofItemAtPath: subdirURL.path)
+
+        XCTAssertEqual(try storage.totalSize(), 6)
+
+        let removed = try storage.removeSizeExceededValues()
+        XCTAssertEqual(removed.map(\.lastPathComponent), ["nested"])
+        XCTAssertTrue(fileManager.fileExists(atPath: subdirURL.path))
+        XCTAssertFalse(fileManager.fileExists(atPath: nestedURL.path))
+        XCTAssertTrue(storage.isCached(forKey: "top"))
+        XCTAssertEqual(try storage.totalSize(), 2)
+    }
+
+    func testRemoveSizeExceededSkipsEmptySubdirectory() throws {
+        let fileManager = FileManager.default
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let subdirURL = storage.directoryURL.appendingPathComponent("empty-subdir", isDirectory: true)
+        try fileManager.createDirectory(at: subdirURL, withIntermediateDirectories: true)
+        try fileManager.setAttributes([.creationDate: now.addingTimeInterval(-20)], ofItemAtPath: subdirURL.path)
+
+        try storage.store(value: "123456", forKey: "item")
+        let itemURL = storage.cacheFileURL(forKey: "item")
+        try fileManager.setAttributes([.creationDate: now.addingTimeInterval(-1)], ofItemAtPath: itemURL.path)
+
+        let removed = try storage.removeSizeExceededValues()
+        XCTAssertEqual(removed.map(\.lastPathComponent), [itemURL.lastPathComponent])
+        XCTAssertTrue(fileManager.fileExists(atPath: subdirURL.path))
+        XCTAssertFalse(storage.isCached(forKey: "item"))
+    }
+
     func testConfigUsesHashedFileName() {
         let key = "test"
 
