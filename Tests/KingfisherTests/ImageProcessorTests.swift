@@ -152,6 +152,37 @@ class ImageProcessorTests: XCTestCase {
         #endif
     }
 
+    func testRoundCornerProcessorIdentifierUsesColorComponents() {
+        func identifier(_ color: KFCrossPlatformColor?) -> String {
+            RoundCornerImageProcessor(cornerRadius: 5, backgroundColor: color).identifier
+        }
+        let prefix = "com.onevcat.Kingfisher.RoundCornerImageProcessor(5.0)"
+        let red = KFCrossPlatformColor(red: 1, green: 0, blue: 0, alpha: 1)
+        let blue = KFCrossPlatformColor(red: 0, green: 0, blue: 1, alpha: 1)
+        XCTAssertEqual(identifier(nil), prefix)
+        XCTAssertEqual(identifier(red), prefix + "_(1.0,0.0,0.0,1.0)")
+
+        #if !os(watchOS)
+        // The description of a dynamic color has a memory address or a UUID, and no components. Equal dynamic colors
+        // must share an identifier, and it must differ between light and dark mode.
+        #if os(macOS)
+        let colors = (0..<2).map { _ in NSColor(name: nil) { $0.name == .darkAqua ? blue : red } }
+        func perform(inDarkMode: Bool, _ actions: () -> Void) {
+            NSAppearance(named: inDarkMode ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance(actions)
+        }
+        #else
+        let colors = (0..<2).map { _ in UIColor { $0.userInterfaceStyle == .dark ? blue : red } }
+        func perform(inDarkMode: Bool, _ actions: () -> Void) {
+            UITraitCollection(userInterfaceStyle: inDarkMode ? .dark : .light).performAsCurrent(actions)
+        }
+        #endif
+        for color in colors {
+            perform(inDarkMode: false) { XCTAssertEqual(identifier(color), prefix + "_(1.0,0.0,0.0,1.0)") }
+            perform(inDarkMode: true) { XCTAssertEqual(identifier(color), prefix + "_(0.0,0.0,1.0,1.0)") }
+        }
+        #endif
+    }
+
     func testRoundCornerProcessorUsesInputSizeBeforeScaling() throws {
         let options = KingfisherParsedOptionsInfo([.scaleFactor(2)])
         let processor = RoundCornerImageProcessor(cornerRadius: 5)
