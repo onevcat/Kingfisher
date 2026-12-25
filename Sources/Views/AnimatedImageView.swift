@@ -232,6 +232,13 @@ open class AnimatedImageView: KFCrossPlatformImageView {
     // MARK: - Override
     @MainActor
     override open var image: KFCrossPlatformImage? {
+        willSet {
+            // Stop before `UIImageView` gets an image without frames. It does not apply the orientation of a new image
+            // while `isAnimating` is `true`.
+            if isDisplayLinkInitialized, newValue?.kf.frameSource == nil {
+                stopAnimating()
+            }
+        }
         didSet {
             if image != oldValue {
                 reset()

@@ -1180,6 +1180,47 @@ final class AnimatedImageViewLayoutTests: XCTestCase {
     }
     #else
     @MainActor
+    func testStillImageAfterAnimatedImageKeepsItsOrientation() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let cgImage = try XCTUnwrap(
+            UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20), format: format).image { context in
+                UIColor.red.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+                UIColor.blue.setFill()
+                context.fill(CGRect(x: 20, y: 0, width: 20, height: 20))
+            }.cgImage
+        )
+        let photo = UIImage(cgImage: cgImage, scale: 1, orientation: .right)
+
+        func render(_ imageView: UIImageView) -> UIImage {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+            window.isHidden = false
+            imageView.frame = CGRect(x: 0, y: 0, width: 20, height: 40)
+            window.addSubview(imageView)
+
+            imageView.image = KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+                data: testImageGIFData, options: .init()
+            )
+            window.layoutIfNeeded()
+            if imageView is AnimatedImageView {
+                XCTAssertTrue(imageView.isAnimating)
+            }
+
+            imageView.image = photo
+            XCTAssertFalse(imageView.isAnimating)
+            window.layoutIfNeeded()
+            imageView.layer.displayIfNeeded()
+
+            return UIGraphicsImageRenderer(bounds: imageView.bounds, format: format).image {
+                imageView.layer.render(in: $0.cgContext)
+            }
+        }
+
+        XCTAssertEqual(render(AnimatedImageView()).pngData(), render(UIImageView()).pngData())
+    }
+
+    @MainActor
     func testAnimatedImageViewInheritsAllInitializers() {
         let image = KFCrossPlatformImage(data: testImageData)!
         let frame = CGRect(x: 0, y: 0, width: 40, height: 40)
