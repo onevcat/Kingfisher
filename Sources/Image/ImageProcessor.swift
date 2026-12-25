@@ -409,7 +409,7 @@ public struct RoundCornerImageProcessor: ImageProcessor {
                              "(\(radius.radiusIdentifier)\(corners.cornerIdentifier))"
             }
             if let backgroundColor = backgroundColor {
-                identifier += "_\(backgroundColor)"
+                identifier += "_\(backgroundColor.rgbaDescription)"
             }
 
             return identifier
