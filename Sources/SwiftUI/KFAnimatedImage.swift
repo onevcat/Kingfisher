@@ -55,6 +55,28 @@ public struct KFAnimatedImage: KFImageProtocol {
         return result
     }
 
+    /// Pauses or resumes the animation.
+    ///
+    /// Unlike ``configure(_:)``, the value is also applied when the view updates, so you can drive it with a state:
+    ///
+    /// ```swift
+    /// @State private var isPlaying = true
+    ///
+    /// KFAnimatedImage(url)
+    ///     .animating(isPlaying)
+    ///     .onTapGesture { isPlaying.toggle() }
+    /// ```
+    ///
+    /// A paused image keeps showing its current frame, and continues from it when resumed.
+    ///
+    /// - Parameter isAnimating: Whether the image should animate. Default is `true`.
+    /// - Returns: A `KFAnimatedImage` view that plays or pauses the animation.
+    public func animating(_ isAnimating: Bool = true) -> Self {
+        let result = copyForMutation()
+        result.context.isAnimating = isAnimating
+        return result
+    }
+
 #if os(iOS)
     /// Whether the animated frame buffer should be purged when the app enters background.
     ///
@@ -115,7 +137,7 @@ public struct KFAnimatedImageViewRepresenter: KFCrossPlatformViewRepresentable, 
         
         self.context.renderConfigurations.forEach { $0(view) }
         
-        view.image = image
+        updateImageView(view)
         
         // Allow SwiftUI scale (fit/fill) working fine.
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -124,8 +146,22 @@ public struct KFAnimatedImageViewRepresenter: KFCrossPlatformViewRepresentable, 
     }
     
     @MainActor
-    private func updateImageView(_ imageView: AnimatedImageView) {
+    func updateImageView(_ imageView: AnimatedImageView) {
+        guard let isAnimating = context.isAnimating else {
+            imageView.image = image
+            return
+        }
+
+        // Set it before the image, so a new image does not start playing while paused.
+        imageView.autoPlayAnimatedImage = isAnimating
         imageView.image = image
+
+        if !isAnimating {
+            imageView.stopAnimating()
+        } else if imageView.window != nil {
+            // Without a window, the view starts by itself once it is added to one.
+            imageView.startAnimating()
+        }
     }
 }
 

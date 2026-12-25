@@ -54,6 +54,13 @@ extension KFImage {
             set { propertyQueue.sync { _renderConfigurations = newValue } }
         }
         
+        // Whether the animated image should play. `nil` leaves the playback to the rendering view itself.
+        var _isAnimating: Bool? = nil
+        var isAnimating: Bool? {
+            get { propertyQueue.sync { _isAnimating } }
+            set { propertyQueue.sync { _isAnimating = newValue } }
+        }
+
         // The `Bool` parameter tells whether the passed-in view holds an image retrieved from the cache or the network.
         var _contentConfiguration: ((HoldingView, Bool) -> AnyView)? = nil
         var contentConfiguration: ((HoldingView, Bool) -> AnyView)? {
@@ -143,6 +150,7 @@ extension KFImage {
                 copied._options = _options
                 copied._configurations = _configurations
                 copied._renderConfigurations = _renderConfigurations
+                copied._isAnimating = _isAnimating
                 copied._contentConfiguration = _contentConfiguration
                 copied._cancelOnDisappear = _cancelOnDisappear
                 copied._reducePriorityOnDisappear = _reducePriorityOnDisappear
