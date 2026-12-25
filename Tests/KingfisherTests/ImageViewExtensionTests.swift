@@ -992,6 +992,30 @@ class ImageViewExtensionTests: XCTestCase, @unchecked Sendable {
         waitForExpectations(timeout: 3, handler: nil)
     }
 
+    @MainActor func testCustomizePlaceholderReceivesProgress() {
+        let exp = expectation(description: #function)
+        let url = testURLs[0]
+
+        stub(url, data: testImageData, length: 123)
+
+        let placeholder = ProgressPlaceholder()
+        var reported: [Int64] = []
+
+        imageView.kf.setImage(
+            with: url,
+            placeholder: placeholder,
+            progressBlock: { receivedSize, _ in reported.append(receivedSize) })
+        {
+            result in
+            XCTAssertFalse(placeholder.progress.isEmpty)
+            XCTAssertEqual(placeholder.progress.map { $0.receivedSize }, reported)
+            XCTAssertTrue(placeholder.progress.allSatisfy { $0.totalSize == 123 })
+            exp.fulfill()
+        }
+
+        waitForExpectations(timeout: 3, handler: nil)
+    }
+
     @MainActor func testSettingNonWorkingImageWithCustomizePlaceholderAndFailureImage() {
         let exp = expectation(description: #function)
         let url = testURLs[0]
@@ -1333,3 +1357,14 @@ class ImageViewExtensionTests: XCTestCase, @unchecked Sendable {
 }
 
 extension KFCrossPlatformView: @retroactive Placeholder {}
+
+@MainActor
+private final class ProgressPlaceholder: Placeholder {
+    var progress: [(receivedSize: Int64, totalSize: Int64)] = []
+
+    func add(to imageView: KFCrossPlatformImageView) {}
+    func remove(from imageView: KFCrossPlatformImageView) {}
+    func updateProgress(receivedSize: Int64, totalSize: Int64) {
+        progress.append((receivedSize, totalSize))
+    }
+}

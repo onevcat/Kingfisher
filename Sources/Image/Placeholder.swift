@@ -53,6 +53,22 @@ public protocol Placeholder {
     ///
     /// - Parameter imageView: The image view where the placeholder is already added to and now should be removed from.
     @MainActor func remove(from imageView: KFCrossPlatformImageView)
+
+    /// Called when the image downloading progress is updated while the placeholder is shown.
+    ///
+    /// Implement this method to show the progress in your own placeholder. The default implementation does nothing.
+    ///
+    /// - Parameters:
+    ///   - receivedSize: The number of bytes received so far.
+    ///   - totalSize: The expected total number of bytes.
+    ///
+    /// > As with the `progressBlock` of the image setting methods, this method is not called if the response does not
+    /// > contain an `expectedContentLength`.
+    @MainActor func updateProgress(receivedSize: Int64, totalSize: Int64)
+}
+
+extension Placeholder {
+    @MainActor public func updateProgress(receivedSize: Int64, totalSize: Int64) {}
 }
 
 @MainActor

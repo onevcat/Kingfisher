@@ -322,6 +322,13 @@ extension KingfisherWrapper where Base: KFCrossPlatformImageView {
         if let block = progressBlock {
             options.onDataReceived = (options.onDataReceived ?? []) + [ImageLoadingProgressSideEffect(block)]
         }
+        // A plain image has no progress to show, so only a customized placeholder needs it.
+        if let current = self.placeholder, !(current is KFCrossPlatformImage) {
+            let block: DownloadProgressBlock = { [weak base] receivedSize, totalSize in
+                base?.kf.placeholder?.updateProgress(receivedSize: receivedSize, totalSize: totalSize)
+            }
+            options.onDataReceived = (options.onDataReceived ?? []) + [ImageLoadingProgressSideEffect(block)]
+        }
         let finalOptions = options
 
         // Hold the image view weakly in the escaping download callbacks below. Otherwise an
