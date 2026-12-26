@@ -58,6 +58,53 @@ class ImageDrawingTests: XCTestCase {
         XCTAssertEqual(dotRow(image.kf.blurred(withRadius: 1.6)), dotRow(threePasses))
     }
 
+    #if os(iOS) || os(tvOS) || os(visionOS)
+    func testImageBlurringRespectsOrientation() throws {
+        // A photo taken in portrait is stored as landscape pixels with an orientation. The orientation is applied when
+        // the image is shown, so it must not change the blurred pixels.
+        let red: [UInt8] = [255, 0, 0, 255]
+        let blue: [UInt8] = [0, 0, 255, 255]
+        let cgImage = try XCTUnwrap(KFCrossPlatformImage.fromPixels((0..<4).map { y in
+            (0..<8).map { x in x < 4 && y < 2 ? red : blue }
+        }).cgImage)
+        let expected = KFCrossPlatformImage(cgImage: cgImage).kf.blurred(withRadius: 2).pixelRows()
+        let orientations: [UIImage.Orientation] = [
+            .up, .down, .left, .right, .upMirrored, .downMirrored, .leftMirrored, .rightMirrored
+        ]
+
+        for orientation in orientations {
+            for scale in [1, 2, 3] as [CGFloat] {
+                let image = KFCrossPlatformImage(cgImage: cgImage, scale: scale, orientation: orientation)
+                let blurred = image.kf.blurred(withRadius: 2)
+                let message = "orientation: \(orientation.rawValue), scale: \(scale)"
+                XCTAssertEqual(blurred.size, image.size, message)
+                XCTAssertEqual(blurred.imageOrientation, orientation, message)
+                XCTAssertEqual(blurred.pixelRows(), expected, message)
+            }
+        }
+    }
+    #endif
+
+    #if os(macOS)
+    func testImageBlurringKeepsWholeImageWithMultipleRepresentations() {
+        // The same picture in several pixel sizes, like an icon file. `cgImage` is the one that fits the screen, while
+        // `kf.size` is the pixel size of the largest one.
+        let image = NSImage(size: CGSize(width: 32, height: 32))
+        for blockSize in [16, 32, 64] {
+            let rep = NSBitmapImageRep(cgImage: KFCrossPlatformImage.quadrants(blockSize: blockSize).kf.cgImage!)
+            rep.size = image.size
+            image.addRepresentation(rep)
+        }
+
+        let blurred = image.kf.blurred(withRadius: 0.4)
+        XCTAssertEqual(blurred.size, CGSize(width: 128, height: 128))
+        XCTAssertEqual(blurred.rgbaPixel(x: 0, y: 0), [255, 0, 0, 255])
+        XCTAssertEqual(blurred.rgbaPixel(x: 127, y: 0), [0, 255, 0, 255])
+        XCTAssertEqual(blurred.rgbaPixel(x: 0, y: 127), [0, 0, 255, 255])
+        XCTAssertEqual(blurred.rgbaPixel(x: 127, y: 127), [255, 255, 255, 255])
+    }
+    #endif
+
     func testImageCropping() {
         let result = testImage.kf.crop(to: CGSize(width: 20, height: 20), anchorOn: .zero)
         XCTAssertEqual(result.size, CGSize(width: 20, height: 20))
