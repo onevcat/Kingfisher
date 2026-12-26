@@ -11,10 +11,10 @@ used throughout Kingfisher.
 ### Using another cache key
 
 By default, the URL is converted into a string to generate the cache key. For network URLs, `absoluteString` is 
-utilized. You can customize the key by creating an ``ImageResource`` object with a specified key.
+utilized. You can customize the key by creating a ``KF/ImageResource`` object with a specified key.
 
 ```swift
-let resource = ImageResource(
+let resource = KF.ImageResource(
     downloadURL: url, 
     cacheKey: "my_cache_key"
 )
