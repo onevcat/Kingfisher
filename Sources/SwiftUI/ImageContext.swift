@@ -54,6 +54,13 @@ extension KFImage {
             set { propertyQueue.sync { _renderConfigurations = newValue } }
         }
         
+        // Whether the animated image should play. `nil` leaves the playback to the rendering view itself.
+        var _isAnimating: Bool? = nil
+        var isAnimating: Bool? {
+            get { propertyQueue.sync { _isAnimating } }
+            set { propertyQueue.sync { _isAnimating = newValue } }
+        }
+
         // The `Bool` parameter tells whether the passed-in view holds an image retrieved from the cache or the network.
         var _contentConfiguration: ((HoldingView, Bool) -> AnyView)? = nil
         var contentConfiguration: ((HoldingView, Bool) -> AnyView)? {
@@ -143,6 +150,7 @@ extension KFImage {
                 copied._options = _options
                 copied._configurations = _configurations
                 copied._renderConfigurations = _renderConfigurations
+                copied._isAnimating = _isAnimating
                 copied._contentConfiguration = _contentConfiguration
                 copied._cancelOnDisappear = _cancelOnDisappear
                 copied._reducePriorityOnDisappear = _reducePriorityOnDisappear
@@ -183,13 +191,24 @@ extension ImageTransition {
 
 extension KFImage.Context: Hashable {
     public static func == (lhs: KFImage.Context<HoldingView>, rhs: KFImage.Context<HoldingView>) -> Bool {
-        lhs.source == rhs.source &&
-        lhs.options.cacheProcessorIdentifier == rhs.options.cacheProcessorIdentifier
+        // SwiftUI skips the update of a view that equals the previous one, so `isAnimating` has to be compared.
+        lhs.viewIdentity == rhs.viewIdentity &&
+        lhs.isAnimating == rhs.isAnimating
     }
 
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(source)
-        hasher.combine(options.cacheProcessorIdentifier)
+        hasher.combine(viewIdentity)
+    }
+
+    /// The part of the context that decides the identity of the view. Changing it creates the view and loads the image
+    /// again, so it does not contain `isAnimating`.
+    struct ViewIdentity: Hashable {
+        let source: Source?
+        let cacheProcessorIdentifier: String
+    }
+
+    var viewIdentity: ViewIdentity {
+        ViewIdentity(source: source, cacheProcessorIdentifier: options.cacheProcessorIdentifier)
     }
 }
 

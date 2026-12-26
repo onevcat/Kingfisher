@@ -612,6 +612,106 @@ extension KFImageRendererTests {
         XCTAssertFalse(render.placeholderAppeared, "The placeholder should not appear for an image in the memory cache.")
     }
 
+    @MainActor
+    func testAnimatingModifierPausesAndResumesAnimatedImage() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+
+        let imageView = AnimatedImageView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        host.view.addSubview(imageView)
+
+        let view = KFAnimatedImage(testURLs[0])
+        let image = KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            data: testImageGIFData,
+            options: .init(scale: 1, duration: 0, preloadAll: false, onlyFirstFrame: false)
+        )
+        func update(_ view: KFAnimatedImage) {
+            KFAnimatedImageViewRepresenter.created(from: image, context: view.context).updateImageView(imageView)
+        }
+
+        XCTAssertNil(view.context.isAnimating)
+        XCTAssertEqual(view.animating(false).cancelOnDisappear(true).context.isAnimating, false)
+
+        // A new image does not start playing while paused.
+        update(view.animating(false))
+        XCTAssertNotNil(imageView.animator)
+        XCTAssertFalse(imageView.isAnimating)
+
+        update(view.animating(true))
+        XCTAssertTrue(imageView.isAnimating)
+
+        // The animator holds the current frame, so keeping it means resuming from the same frame.
+        let animator = imageView.animator
+        update(view.animating(false))
+        XCTAssertFalse(imageView.isAnimating)
+        update(view.animating(true))
+        XCTAssertTrue(imageView.isAnimating)
+        XCTAssertTrue(imageView.animator === animator)
+        window.isHidden = true
+    }
+
+    @MainActor
+    func testAnimatingModifierFollowsStateOfParent() async throws {
+        let loaded = expectation(description: "Image loads")
+        let state = ParentUpdateState()
+        var madeViews: [AnimatedImageView] = []
+        // The same key in each update, otherwise it is another image.
+        let cacheKey = UUID().uuidString
+
+        let view = ParentUpdateHost(state: state) {
+            KFAnimatedImage
+                .data(testImageGIFData, cacheKey: cacheKey)
+                .configure { madeViews.append($0) }
+                .animating(state.tick % 2 == 0)
+                .onSuccess { _ in loaded.fulfill() }
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        window.rootViewController = UIHostingController(rootView: view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        await fulfillment(of: [loaded], timeout: 3)
+        func wait(for description: String, until condition: @escaping () -> Bool) async {
+            let met = expectation(description: description)
+            poll(until: condition) { met.fulfill() }
+            await fulfillment(of: [met], timeout: 3)
+        }
+        await wait(for: "The image plays") { madeViews.last?.isAnimating == true }
+
+        let imageView = try XCTUnwrap(madeViews.last)
+        let animator = try XCTUnwrap(imageView.animator)
+
+        for _ in 0..<2 {
+            state.tick += 1
+            await wait(for: "The image pauses") { !imageView.isAnimating }
+            let pausedFrame = animator.currentFrameIndex
+            // A fixed window: long enough for the GIF to change its frame if it was still playing.
+            try await Task.sleep(nanoseconds: 200_000_000)
+            XCTAssertEqual(animator.currentFrameIndex, pausedFrame)
+
+            state.tick += 1
+            await wait(for: "The frames advance again") {
+                imageView.isAnimating && animator.currentFrameIndex != pausedFrame
+            }
+        }
+
+        XCTAssertEqual(madeViews.count, 1, "The view should not be created again.")
+        XCTAssertTrue(imageView.animator === animator)
+    }
+
+    @MainActor
+    func testAnimatedImageWithoutAnimatingModifierKeepsPlaybackOfView() {
+        let imageView = AnimatedImageView()
+        imageView.autoPlayAnimatedImage = false
+
+        let view = KFAnimatedImage(testURLs[0])
+        KFAnimatedImageViewRepresenter.created(from: testImage, context: view.context).updateImageView(imageView)
+
+        XCTAssertFalse(imageView.autoPlayAnimatedImage)
+    }
+
     // In a `List`, SwiftUI can create the state of the same view value more than one time while it scrolls. All of
     // them must use the same binder. Otherwise each one shows the placeholder and loads the image again.
     @MainActor
