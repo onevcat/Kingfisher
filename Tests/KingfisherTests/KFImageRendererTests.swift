@@ -673,25 +673,28 @@ extension KFImageRendererTests {
         defer { window.isHidden = true }
 
         await fulfillment(of: [loaded], timeout: 3)
-        // Long enough for SwiftUI to update the view and for the GIF to change its frame.
-        func settle() async throws { try await Task.sleep(nanoseconds: 200_000_000) }
-        try await settle()
+        func wait(for description: String, until condition: @escaping () -> Bool) async {
+            let met = expectation(description: description)
+            poll(until: condition) { met.fulfill() }
+            await fulfillment(of: [met], timeout: 3)
+        }
+        await wait(for: "The image plays") { madeViews.last?.isAnimating == true }
 
         let imageView = try XCTUnwrap(madeViews.last)
         let animator = try XCTUnwrap(imageView.animator)
-        XCTAssertTrue(imageView.isAnimating)
 
         for _ in 0..<2 {
             state.tick += 1
-            try await settle()
-            XCTAssertFalse(imageView.isAnimating)
+            await wait(for: "The image pauses") { !imageView.isAnimating }
             let pausedFrame = animator.currentFrameIndex
-            try await settle()
+            // A fixed window: long enough for the GIF to change its frame if it was still playing.
+            try await Task.sleep(nanoseconds: 200_000_000)
             XCTAssertEqual(animator.currentFrameIndex, pausedFrame)
 
             state.tick += 1
-            try await settle()
-            XCTAssertTrue(imageView.isAnimating)
+            await wait(for: "The frames advance again") {
+                imageView.isAnimating && animator.currentFrameIndex != pausedFrame
+            }
         }
 
         XCTAssertEqual(madeViews.count, 1, "The view should not be created again.")

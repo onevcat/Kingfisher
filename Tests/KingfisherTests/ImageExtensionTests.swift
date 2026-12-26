@@ -1448,6 +1448,78 @@ final class AnimatedImageViewBackgroundPurgeTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertFalse(imageView.isAnimating)
     }
+
+    @MainActor
+    func testFramesPurgedWhilePausedAreDecodedAgainWhenResumed() {
+        assertAllFramesPlayAfterResume { imageView in
+            imageView.stopAnimating()
+            NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        }
+    }
+
+    @MainActor
+    func testFramesPurgedBeforePausingInBackgroundAreDecodedAgainWhenResumed() {
+        assertAllFramesPlayAfterResume { imageView in
+            NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+            imageView.stopAnimating()
+        }
+    }
+
+    @MainActor
+    func testStartingInBackgroundWaitsForForeground() {
+        assertAllFramesPlayAfterResume(resumesInBackground: true) { imageView in
+            imageView.stopAnimating()
+            NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        }
+    }
+
+    @MainActor
+    private func assertAllFramesPlayAfterResume(
+        resumesInBackground: Bool = false,
+        afterPausingInBackground pause: (AnimatedImageView) -> Void
+    ) {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let imageView = AnimatedImageView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        imageView.purgeFramesOnBackground = true
+        imageView.image = KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            data: testImageGIFData,
+            options: .init(scale: 1, duration: 0, preloadAll: false, onlyFirstFrame: false)
+        )
+        host.view.addSubview(imageView)
+
+        // Collects the played frames that have an image.
+        func waitForAllFrames(_ description: String) {
+            var played: Set<Int> = []
+            let allPlayed = expectation(description: description)
+            poll(until: {
+                if let animator = imageView.animator, animator.currentFrameImage != nil {
+                    played.insert(animator.currentFrameIndex)
+                }
+                return played.count == 8
+            }, then: { allPlayed.fulfill() })
+            wait(for: [allPlayed], timeout: 5)
+        }
+        waitForAllFrames("All frames play before the background")
+
+        pause(imageView)
+        if resumesInBackground {
+            imageView.startAnimating()
+        }
+        XCTAssertFalse(imageView.isAnimating)
+
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        if !resumesInBackground {
+            XCTAssertFalse(imageView.isAnimating)
+            imageView.startAnimating()
+        }
+        XCTAssertTrue(imageView.isAnimating)
+        waitForAllFrames("All frames play after resuming")
+    }
 }
 
 #endif
