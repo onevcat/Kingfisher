@@ -191,13 +191,24 @@ extension ImageTransition {
 
 extension KFImage.Context: Hashable {
     public static func == (lhs: KFImage.Context<HoldingView>, rhs: KFImage.Context<HoldingView>) -> Bool {
-        lhs.source == rhs.source &&
-        lhs.options.cacheProcessorIdentifier == rhs.options.cacheProcessorIdentifier
+        // SwiftUI skips the update of a view that equals the previous one, so `isAnimating` has to be compared.
+        lhs.viewIdentity == rhs.viewIdentity &&
+        lhs.isAnimating == rhs.isAnimating
     }
 
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(source)
-        hasher.combine(options.cacheProcessorIdentifier)
+        hasher.combine(viewIdentity)
+    }
+
+    /// The part of the context that decides the identity of the view. Changing it creates the view and loads the image
+    /// again, so it does not contain `isAnimating`.
+    struct ViewIdentity: Hashable {
+        let source: Source?
+        let cacheProcessorIdentifier: String
+    }
+
+    var viewIdentity: ViewIdentity {
+        ViewIdentity(source: source, cacheProcessorIdentifier: options.cacheProcessorIdentifier)
     }
 }
 

@@ -649,6 +649,51 @@ extension KFImageRendererTests {
         update(view.animating(true))
         XCTAssertTrue(imageView.isAnimating)
         XCTAssertTrue(imageView.animator === animator)
+        window.isHidden = true
+    }
+
+    @MainActor
+    func testAnimatingModifierFollowsStateOfParent() async throws {
+        let loaded = expectation(description: "Image loads")
+        let state = ParentUpdateState()
+        var madeViews: [AnimatedImageView] = []
+
+        let view = ParentUpdateHost(state: state) {
+            KFAnimatedImage
+                .data(testImageGIFData, cacheKey: UUID().uuidString)
+                .configure { madeViews.append($0) }
+                .animating(state.tick % 2 == 0)
+                .onSuccess { _ in loaded.fulfill() }
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        window.rootViewController = UIHostingController(rootView: view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        await fulfillment(of: [loaded], timeout: 3)
+        // Long enough for SwiftUI to update the view and for the GIF to change its frame.
+        func settle() async throws { try await Task.sleep(nanoseconds: 200_000_000) }
+        try await settle()
+
+        let imageView = try XCTUnwrap(madeViews.last)
+        let animator = try XCTUnwrap(imageView.animator)
+        XCTAssertTrue(imageView.isAnimating)
+
+        for _ in 0..<2 {
+            state.tick += 1
+            try await settle()
+            XCTAssertFalse(imageView.isAnimating)
+            let pausedFrame = animator.currentFrameIndex
+            try await settle()
+            XCTAssertEqual(animator.currentFrameIndex, pausedFrame)
+
+            state.tick += 1
+            try await settle()
+            XCTAssertTrue(imageView.isAnimating)
+        }
+
+        XCTAssertEqual(madeViews.count, 1, "The view should not be created again.")
+        XCTAssertTrue(imageView.animator === animator)
     }
 
     @MainActor

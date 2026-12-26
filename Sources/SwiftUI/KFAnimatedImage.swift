@@ -67,7 +67,10 @@ public struct KFAnimatedImage: KFImageProtocol {
     ///     .onTapGesture { isPlaying.toggle() }
     /// ```
     ///
-    /// A paused image keeps showing its current frame, and continues from it when resumed.
+    /// A paused image keeps showing its current frame, and continues from it when resumed. An image that already
+    /// finished its ``AnimatedImageView/repeatCount`` does not play again.
+    ///
+    /// This value wins over an ``AnimatedImageView/autoPlayAnimatedImage`` set in ``configure(_:)``.
     ///
     /// - Parameter isAnimating: Whether the image should animate. Default is `true`.
     /// - Returns: A `KFAnimatedImage` view that plays or pauses the animation.

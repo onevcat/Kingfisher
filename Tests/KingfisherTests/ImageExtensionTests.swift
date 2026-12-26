@@ -1440,6 +1440,13 @@ final class AnimatedImageViewBackgroundPurgeTests: XCTestCase {
         NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertTrue(imageView.isAnimating)
+
+        // Stopped while in background.
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        imageView.stopAnimating()
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(imageView.isAnimating)
     }
 }
 

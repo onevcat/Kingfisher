@@ -408,6 +408,10 @@ open class AnimatedImageView: KFCrossPlatformImageView {
     
     override open func stopAnimating() {
         super.stopAnimating()
+        #if os(iOS)
+        // Stopped while the app is in background, so it should not resume on foreground.
+        shouldResumeAnimationAfterForeground = false
+        #endif
         if isDisplayLinkInitialized {
             displayLink.isPaused = true
         }
@@ -546,8 +550,9 @@ open class AnimatedImageView: KFCrossPlatformImageView {
 
     private func handleDidEnterBackground() {
         guard purgeFramesOnBackground else { return }
-        shouldResumeAnimationAfterForeground = isAnimating
+        let wasAnimating = isAnimating
         stopAnimating()
+        shouldResumeAnimationAfterForeground = wasAnimating
         purgeFrames(keepCurrentFrame: true)
     }
 
