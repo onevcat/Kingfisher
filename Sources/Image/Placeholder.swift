@@ -56,7 +56,11 @@ public protocol Placeholder {
 
     /// Called when the image downloading progress is updated while the placeholder is shown.
     ///
-    /// Implement this method to show the progress in your own placeholder. The default implementation does nothing.
+    /// Implement this method to show the progress in your own placeholder. It is called on the main thread. The default
+    /// implementation does nothing.
+    ///
+    /// Implement it in the type that declares the conformance to `Placeholder`. If a superclass declares it, the method
+    /// of a subclass is not called.
     ///
     /// - Parameters:
     ///   - receivedSize: The number of bytes received so far.

@@ -79,7 +79,7 @@ The `imageView` will display the `image` as the placeholder during its download 
 > imageView.kf.setImage(with: url, placeholder: MyView())
 > ```
 >
-> To show the download progress in it, implement `updateProgress(receivedSize:totalSize:)` of the protocol.
+> To show the download progress in it, implement ``Placeholder/updateProgress(receivedSize:totalSize:)`` in the type that declares the conformance.
 > 
 > The instance of `MyView` will be dynamically added to or removed from the `imageView` as required.
 
