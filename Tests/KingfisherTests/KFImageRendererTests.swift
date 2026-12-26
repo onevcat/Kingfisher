@@ -657,10 +657,12 @@ extension KFImageRendererTests {
         let loaded = expectation(description: "Image loads")
         let state = ParentUpdateState()
         var madeViews: [AnimatedImageView] = []
+        // The same key in each update, otherwise it is another image.
+        let cacheKey = UUID().uuidString
 
         let view = ParentUpdateHost(state: state) {
             KFAnimatedImage
-                .data(testImageGIFData, cacheKey: UUID().uuidString)
+                .data(testImageGIFData, cacheKey: cacheKey)
                 .configure { madeViews.append($0) }
                 .animating(state.tick % 2 == 0)
                 .onSuccess { _ in loaded.fulfill() }
