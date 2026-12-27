@@ -154,6 +154,39 @@ class ImageDrawingTests: XCTestCase {
         XCTAssertEqual(image.kf.overlaying(with: color, fraction: 1).pixelRows(), [[red, red], [red, clear]])
     }
 
+    #if os(iOS) || os(tvOS) || os(visionOS)
+    func testImageCroppingRespectsOrientation() throws {
+        // Every pixel has its own color, so a crop from a wrong place can't pass.
+        let cgImage = try XCTUnwrap(KFCrossPlatformImage.fromPixels((0..<6).map { y in
+            (0..<12).map { x in [UInt8(x * 20), UInt8(y * 40), 0, 255] }
+        }).cgImage)
+        let orientations: [UIImage.Orientation] = [
+            .up, .down, .left, .right, .upMirrored, .downMirrored, .leftMirrored, .rightMirrored
+        ]
+
+        // The rows as they are displayed, with the orientation applied.
+        func displayedRows(_ image: UIImage) -> [[[UInt8]]]? {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = image.scale
+            return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in image.draw(at: .zero) }
+                .pixelRows()
+        }
+
+        for orientation in orientations {
+            for scale in [1, 2] as [CGFloat] {
+                let image = UIImage(cgImage: cgImage, scale: scale, orientation: orientation)
+                let size = CGSize(width: 4 / scale, height: 2 / scale)
+                let cropped = image.kf.crop(to: size, anchorOn: CGPoint(x: 1, y: 0))
+                let message = "orientation: \(orientation.rawValue), scale: \(scale)"
+                XCTAssertEqual(cropped.size, size, message)
+                XCTAssertEqual(cropped.imageOrientation, orientation, message)
+                let topRight = try XCTUnwrap(displayedRows(image)).prefix(2).map { Array($0.suffix(4)) }
+                XCTAssertEqual(displayedRows(cropped), topRight, message)
+            }
+        }
+    }
+    #endif
+
     func testImageFlipping() {
         let image = KFCrossPlatformImage.quadrants()
         let red: [UInt8] = [255, 0, 0, 255]
