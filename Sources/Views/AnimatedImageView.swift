@@ -202,6 +202,10 @@ open class AnimatedImageView: KFCrossPlatformImageView {
     /// `UIApplication.didEnterBackgroundNotification`. If the view was animating before entering background, it will
     /// prepare frames and resume animation on `UIApplication.willEnterForegroundNotification`.
     ///
+    /// Calling `startAnimating()` in the background is deferred until the app enters foreground, and `isAnimating` stays
+    /// `false` until then. Calling `stopAnimating()` in the background cancels the automatic resume. A view which stays
+    /// paused decodes its purged frames again when it resumes.
+    ///
     /// Default is `false`.
     public var purgeFramesOnBackground: Bool = false {
         didSet { updateBackgroundFramePurgeObserversIfNeeded() }

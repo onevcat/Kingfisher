@@ -88,6 +88,9 @@ public struct KFAnimatedImage: KFImageProtocol {
     /// `UIApplication.didEnterBackgroundNotification`. If the view was animating before entering background, it will
     /// prepare frames and resume animation on `UIApplication.willEnterForegroundNotification`.
     ///
+    /// Setting `animating(_:)` in the background takes effect when the app enters foreground. A view which stays paused
+    /// decodes its purged frames again when it resumes.
+    ///
     /// - Parameter purge: Whether to enable the frame purging behavior. Default is `true`.
     /// - Returns: A `KFAnimatedImage` view that configures the behavior.
     public func purgeFramesOnBackground(_ purge: Bool = true) -> Self {
