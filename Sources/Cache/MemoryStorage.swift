@@ -120,6 +120,9 @@ public enum MemoryStorage {
         
         /// Stores a value in the storage under the specified key and expiration policy.
         ///
+        /// If the expiration is already expired, the value is not stored and any existing
+        /// value for the key is removed.
+        ///
         /// - Parameters:
         ///   - value: The value to be stored.
         ///   - key: The key to which the `value` will be stored.

@@ -144,6 +144,9 @@ public enum DiskStorage {
 
         /// Stores a value in the storage under the specified key and expiration policy.
         ///
+        /// If the expiration is already expired, the value is not stored and any existing
+        /// value for the key is removed.
+        ///
         /// - Parameters:
         ///   - value: The value to be stored.
         ///   - key: The key to which the `value` will be stored. If there is already a value under the key, the old
@@ -166,16 +169,16 @@ public enum DiskStorage {
 
             let expiration = expiration ?? config.expiration
             // The expiration indicates that already expired, so the new value is not stored.
-            // Remove any previous value under the key as well; otherwise the stale file
+            // Remove any previous file under the key as well; otherwise the stale file
             // would keep being served even though it was overwritten with an expired one.
+            // `maybeCached` is intentionally left alone: it is add-only and may contain
+            // false positives, and removing the name here could race a concurrent store
+            // of the same key and hide the newly written file. Removal is best-effort so
+            // an expired store does not throw for a file that cannot be deleted.
             guard !expiration.isExpired else {
                 let fileURL = cacheFileURL(forKey: key, forcedExtension: forcedExtension)
                 if config.fileManager.fileExists(atPath: fileURL.path) {
-                    try removeFile(at: fileURL)
-                }
-                maybeCachedCheckingQueue.sync {
-                    maybeCachedFilesStoredDuringSetup.remove(fileURL.lastPathComponent)
-                    maybeCached?.remove(fileURL.lastPathComponent)
+                    try? removeFile(at: fileURL)
                 }
                 return
             }
