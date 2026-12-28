@@ -39,7 +39,7 @@ You can also reach us at onev@onevcat.com.
 ### Contributors
 
 Thank you to all the people who have already contributed to Kingfisher!
-<a href="graphs/contributors"><img src="https://opencollective.com/Kingfisher/contributors.svg?width=890" /></a>
+<a href="https://github.com/onevcat/Kingfisher/graphs/contributors"><img src="https://opencollective.com/Kingfisher/contributors.svg?width=890" /></a>
 
 
 ### Backers
