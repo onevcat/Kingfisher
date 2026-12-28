@@ -79,6 +79,17 @@ class MemoryStorageTests: XCTestCase {
         XCTAssertEqual(storage.value(forKey: "1"), 100)
     }
 
+    func testStoreExpiredValueRemovesPreviousValue() {
+        storage.store(value: 1, forKey: "1")
+        XCTAssertEqual(storage.value(forKey: "1"), 1)
+
+        // Overwriting with an already-expired value must not leave the stale
+        // previous value readable under the key.
+        storage.store(value: 100, forKey: "1", expiration: .expired)
+        XCTAssertFalse(storage.isCached(forKey: "1"))
+        XCTAssertNil(storage.value(forKey: "1"))
+    }
+
     func testRemoveValue() {
         XCTAssertFalse(storage.isCached(forKey: "1"))
         storage.store(value: 1, forKey: "1")

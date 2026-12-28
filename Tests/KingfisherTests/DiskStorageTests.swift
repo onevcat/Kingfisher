@@ -253,6 +253,17 @@ class DiskStorageTests: XCTestCase {
         XCTAssertFalse(storage.isCached(forKey: "1", referenceDate: now.addingTimeInterval(5)))
     }
 
+    func testStoreExpiredValueRemovesPreviousValue() {
+        try! storage.store(value: "1", forKey: "1")
+        XCTAssertTrue(storage.isCached(forKey: "1"))
+
+        // Overwriting with an already-expired value must not leave the stale
+        // previous file readable under the key.
+        try! storage.store(value: "100", forKey: "1", expiration: .expired)
+        XCTAssertFalse(storage.isCached(forKey: "1"))
+        XCTAssertNil(try! storage.value(forKey: "1"))
+    }
+
     func testConfigExpiration() {
 
         let now = Date()

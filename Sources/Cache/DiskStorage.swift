@@ -165,9 +165,21 @@ public enum DiskStorage {
             }
 
             let expiration = expiration ?? config.expiration
-            // The expiration indicates that already expired, no need to store.
-            guard !expiration.isExpired else { return }
-            
+            // The expiration indicates that already expired, so the new value is not stored.
+            // Remove any previous value under the key as well; otherwise the stale file
+            // would keep being served even though it was overwritten with an expired one.
+            guard !expiration.isExpired else {
+                let fileURL = cacheFileURL(forKey: key, forcedExtension: forcedExtension)
+                if config.fileManager.fileExists(atPath: fileURL.path) {
+                    try removeFile(at: fileURL)
+                }
+                maybeCachedCheckingQueue.sync {
+                    maybeCachedFilesStoredDuringSetup.remove(fileURL.lastPathComponent)
+                    maybeCached?.remove(fileURL.lastPathComponent)
+                }
+                return
+            }
+
             let data: Data
             do {
                 data = try value.toData()
