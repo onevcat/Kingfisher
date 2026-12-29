@@ -566,7 +566,9 @@ public struct BlurImageProcessor: ImageProcessor {
     /// - Parameter blurRadius: The blur radius for the simulated Gaussian blur.
     public init(blurRadius: CGFloat) {
         self.blurRadius = blurRadius
-        self.identifier = "com.onevcat.Kingfisher.BlurImageProcessor(\(blurRadius))"
+        // Existing zero-radius entries may contain pixels from the old minimum blur.
+        let radiusIdentifier = blurRadius == 0 ? "identity" : String(describing: blurRadius)
+        self.identifier = "com.onevcat.Kingfisher.BlurImageProcessor(\(radiusIdentifier))"
     }
     
     public func process(item: ImageProcessItem, options: KingfisherParsedOptionsInfo) -> KFCrossPlatformImage? {
