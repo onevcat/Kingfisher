@@ -218,37 +218,23 @@ triggered.
 
 #### Waiting for cache to finish
 
-Storing images in the disk cache is asynchronous and doesn't need to be completed before setting the image view and 
-invoking the completion handler in view extension methods. This means that the disk cache might not be fully updated at
-the time the completion handler is executed, as shown below:
+Kingfisher stores images in memory synchronously and writes them to disk asynchronously. By default, the
+completion handler of `setImage` can run before the disk write finishes. Use `.waitForCache` if you need to
+wait for the cache operation to finish before continuing.
+
+A successful image load does not guarantee that the disk write succeeded. If you need the image from disk,
+check the result of the lookup:
 
 ```swift
-imageView.kf.setImage(with: url) { _ in
+imageView.kf.setImage(with: url, options: [.waitForCache]) { result in
+    guard case .success = result else { return }
     ImageCache.default.retrieveImageInDiskCache(forKey: url.cacheKey) { result in
         switch result {
         case .success(let image):
-            // `image` might be `nil` here.
-        case .failure: break
+            print("Found image on disk: \(image != nil)")
+        case .failure(let error):
+            print(error)
         }
     }
 }
 ```
-
-For most scenarios, this asynchronous behavior isn't an issue. However, if your logic relies on the existence of the 
-disk cache, use the `.waitForCache` option. With this option, Kingfisher will delay the execution of the handler until 
-the disk cache operation is complete:
-
-```swift
-imageView.kf.setImage(with: url, options: [.waitForCache]) { _ in
-    ImageCache.default.retrieveImageInDiskCache(forKey: url.cacheKey) { result in
-        switch result {
-        case .success(let image):
-            // `image` exists.
-        case .failure: break
-        }
-    }
-}
-```
-
-This consideration applies specifically to disk image caching, which involves asynchronous I/O operations. In contrast,
-memory cache operations are synchronous, ensuring that the image is always available in the memory cache.
