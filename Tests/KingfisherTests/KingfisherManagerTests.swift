@@ -1181,6 +1181,20 @@ class KingfisherManagerTests: XCTestCase {
         waitForExpectations(timeout: 3, handler: nil)
     }
 
+    func testRetrieveWithInvalidBase64ImageProvider() {
+        let exp = expectation(description: #function)
+        let provider = Base64ImageDataProvider(base64String: "-_-_", cacheKey: "key")
+        _ = manager.retrieveImage(with: .provider(provider)) { result in
+            if case .imageSettingError(reason: .dataProviderError(_, let error))? = result.error {
+                XCTAssertEqual((error as? URLError)?.code, .cannotDecodeContentData)
+            } else {
+                XCTFail("Unexpected result: \(result)")
+            }
+            exp.fulfill()
+        }
+        waitForExpectations(timeout: 3, handler: nil)
+    }
+
     func testContextRemovingAlternativeSource() {
         let allSources: [Source] = [
             .network(URL(string: "1")!),

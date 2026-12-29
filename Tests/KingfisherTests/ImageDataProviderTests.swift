@@ -272,5 +272,24 @@ class ImageDataProviderTests: XCTestCase {
 
         XCTAssertTrue(syncCalled)
     }
+
+    func testBase64ImageDataProviderDoesNotSkipInvalidCharacters() {
+        let base64String = testImageData.base64EncodedString()
+        let middle = base64String.index(base64String.startIndex, offsetBy: 40)
+        let end = base64String.index(middle, offsetBy: 4)
+        let inputs = [
+            base64String.replacingCharacters(in: middle..<end, with: "----"),
+            "-_-_",
+            "data:image/jpeg;base64," + base64String
+        ]
+        for input in inputs {
+            var syncCalled = false
+            Base64ImageDataProvider(base64String: input, cacheKey: "123").data { result in
+                XCTAssertEqual((result.error as? URLError)?.code, .cannotDecodeContentData)
+                syncCalled = true
+            }
+            XCTAssertTrue(syncCalled)
+        }
+    }
     
 }

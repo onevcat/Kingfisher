@@ -206,6 +206,9 @@ public struct Base64ImageDataProvider: ImageDataProvider {
     /// - Parameters:
     ///   - base64String: The Base64 encoded string for an image.
     ///   - cacheKey: The key is used for caching the image data. You need a different key for any different image.
+    ///
+    /// Whitespace and newlines in `base64String` are ignored. Loading a string that is not valid Base64 fails with
+    /// ``KingfisherError/ImageSettingErrorReason/dataProviderError(provider:error:)``.
     public init(base64String: String, cacheKey: String) {
         self.base64String = base64String
         self.cacheKey = cacheKey
@@ -217,7 +220,12 @@ public struct Base64ImageDataProvider: ImageDataProvider {
     public var cacheKey: String
 
     public func data(handler: (Result<Data, any Error>) -> Void) {
-        guard let data = Data(base64Encoded: base64String, options: .ignoreUnknownCharacters) else {
+        // `.ignoreUnknownCharacters` would also drop invalid characters, and decode the rest to wrong data.
+        let decoded = Data(base64Encoded: base64String)
+            ?? Data(base64Encoded: String(String.UnicodeScalarView(
+                base64String.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }
+            )))
+        guard let data = decoded else {
             handler(.failure(URLError(.cannotDecodeContentData)))
             return
         }
