@@ -222,8 +222,8 @@ Kingfisher stores images in memory synchronously and writes them to disk asynchr
 completion handler of `setImage` can run before the disk write finishes. Use `.waitForCache` if you need to
 wait for the cache operation to finish before continuing.
 
-A successful image load does not guarantee that the disk write succeeded. If you need the image from disk,
-check the result of the lookup:
+Even with `.waitForCache`, a successful load does not guarantee that you can read the image from disk.
+A disk write can fail, and `.cacheMemoryOnly` skips the write. If you need a disk copy, check the lookup result.
 
 ```swift
 imageView.kf.setImage(with: url, options: [.waitForCache]) { result in
