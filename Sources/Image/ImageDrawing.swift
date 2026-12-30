@@ -285,12 +285,32 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
         }
         
         let rect = self.size.kf.constrainedRect(for: size, anchor: anchor)
-        guard let image = cgImage.cropping(to: rect.scaled(scale)) else {
+        guard let image = cgImage.cropping(to: storedRect(for: rect.scaled(scale), in: cgImage)) else {
             assertionFailure("[Kingfisher] Cropping image failed.")
             return base
         }
         
         return KingfisherWrapper.image(cgImage: image, scale: scale, refImage: base)
+    }
+
+    // The area of `cgImage` that shows `rect` (in pixels) once the orientation of the image is applied.
+    private func storedRect(for rect: CGRect, in cgImage: CGImage) -> CGRect {
+        #if os(macOS)
+        return rect
+        #else
+        var rect = rect
+        let orientation = base.imageOrientation
+        if [.left, .right, .leftMirrored, .rightMirrored].contains(orientation) {
+            rect = CGRect(x: rect.minY, y: rect.minX, width: rect.height, height: rect.width)
+        }
+        if [.down, .left, .upMirrored, .rightMirrored].contains(orientation) {
+            rect.origin.x = CGFloat(cgImage.width) - rect.maxX
+        }
+        if [.down, .right, .downMirrored, .rightMirrored].contains(orientation) {
+            rect.origin.y = CGFloat(cgImage.height) - rect.maxY
+        }
+        return rect
+        #endif
     }
     
     // MARK: Blur
