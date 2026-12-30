@@ -52,8 +52,8 @@ public let KingfisherDiskCacheCleanedHashKey = "com.onevcat.Kingfisher.cleanedHa
 public enum CacheType: Sendable {
     /// The image is not yet cached when retrieving it.
     ///
-    /// This indicates that the image was recently downloaded or generated rather than being retrieved from either
-    /// memory or disk cache.
+    /// This indicates that the image was freshly downloaded from the network, or provided by an
+    /// `ImageDataProvider`, rather than being retrieved from either memory or disk cache.
     case none
     
     /// The image is cached in memory and retrieved from there.
