@@ -2,6 +2,28 @@
 
 -----
 
+## [8.18.0 - Right Side Up](https://github.com/onevcat/Kingfisher/releases/tag/8.18.0) (2026-12-30)
+
+#### Add
+* Add an `animating(_:)` modifier to `KFAnimatedImage` to pause and resume the animation from a SwiftUI state. A paused image keeps its current frame and continues from it. [#2685](https://github.com/onevcat/Kingfisher/pull/2685) [#2093](https://github.com/onevcat/Kingfisher/issues/2093) @gagan-baghel @alexanderkhitev
+* Add `updateProgress(receivedSize:totalSize:)` to `Placeholder`, so a custom placeholder of an image view can show the download progress. The default implementation does nothing. [#2686](https://github.com/onevcat/Kingfisher/pull/2686) [#2010](https://github.com/onevcat/Kingfisher/issues/2010) @gagan-baghel @bilalmarifet
+
+#### Fix
+* Report the cache type of the original image, instead of `.none`, when a cached original is processed again. Transitions such as `.fade` no longer play in this case, unless `.forceTransition` is set. [#2690](https://github.com/onevcat/Kingfisher/pull/2690) [#2226](https://github.com/onevcat/Kingfisher/issues/2226) @feather2222 @bohdany-cricut
+* Stop the animation when `AnimatedImageView` gets a still image, so a photo with an EXIF orientation is no longer shown rotated after a GIF. If `autoPlayAnimatedImage` is `false`, call `startAnimating()` again for the next animated image. [#2684](https://github.com/onevcat/Kingfisher/pull/2684) [#2198](https://github.com/onevcat/Kingfisher/issues/2198) @DaniilPak @trembleCat
+* Crop the correct area and size in `CroppingImageProcessor` when the image has an EXIF orientation. [#2689](https://github.com/onevcat/Kingfisher/pull/2689) @karthikodes
+* Blur the whole image in `BlurImageProcessor` when the image has an EXIF orientation, or has more than one representation on macOS. [#2687](https://github.com/onevcat/Kingfisher/pull/2687) @karthikodes
+* Keep the original pixels when the blur radius is zero. Before, a minimum blur was still applied. [#2694](https://github.com/onevcat/Kingfisher/pull/2694) @EZA2405
+* Use the color components of `backgroundColor` in the identifier of `RoundCornerImageProcessor`, so dynamic colors get stable and correct cache keys. Cached round corner images with a background color are processed again once. [#2683](https://github.com/onevcat/Kingfisher/pull/2683) @karthikodes
+* Fix a crash when an image with an extreme aspect ratio is resized with `.aspectFit`. [#2679](https://github.com/onevcat/Kingfisher/pull/2679) @Chipen42
+* Fix a crash in `Base64ImageDataProvider` when the string is not valid Base64. The loading now fails with an error, and whitespace and newlines in the string are ignored. [#2693](https://github.com/onevcat/Kingfisher/pull/2693) @SolRaze
+* Respect the `.scaleFactor`, `.onlyLoadFirstFrame` and `.preloadAllAnimationData` options of each request when requests share a download. [#2681](https://github.com/onevcat/Kingfisher/pull/2681) @hvboq
+* Remove the existing value from the memory and disk storage when a new value is stored under the same key with an expired expiration. Before, the old value was still returned. [#2691](https://github.com/onevcat/Kingfisher/pull/2691) @baimocn
+* Skip directories when the disk cache enforces its size limit, so a subdirectory in the cache folder no longer makes the cleanup fail. [#2682](https://github.com/onevcat/Kingfisher/pull/2682) @hvboq
+* Fix two unreachable code warnings in the watchOS build. [#2677](https://github.com/onevcat/Kingfisher/pull/2677) @onevcat
+
+---
+
 ## [8.17.2 - Second Chances](https://github.com/onevcat/Kingfisher/releases/tag/8.17.2) (2026-12-19)
 
 #### Fix
