@@ -73,7 +73,8 @@ public enum StorageExpiration: Hashable, Sendable {
     
     /// Indicates that the item has already expired.
     ///
-    /// Use this to bypass the cache.
+    /// Use this to bypass the cache. Storing with this expiration does not store the
+    /// new value, and removes any existing value for the key.
     case expired
 
     

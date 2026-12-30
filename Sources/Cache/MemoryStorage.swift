@@ -120,6 +120,9 @@ public enum MemoryStorage {
         
         /// Stores a value in the storage under the specified key and expiration policy.
         ///
+        /// If the expiration is already expired, the value is not stored and any existing
+        /// value for the key is removed.
+        ///
         /// - Parameters:
         ///   - value: The value to be stored.
         ///   - key: The key to which the `value` will be stored.
@@ -142,8 +145,14 @@ public enum MemoryStorage {
             lock.lock()
             defer { lock.unlock() }
             let expiration = expiration ?? config.expiration
-            // The expiration indicates that already expired, no need to store.
-            guard !expiration.isExpired else { return }
+            // The expiration indicates that already expired, so the new value is not stored.
+            // Remove any previous value under the key as well; otherwise the stale value
+            // would keep being served even though it was overwritten with an expired one.
+            guard !expiration.isExpired else {
+                storage.removeObject(forKey: key as NSString)
+                keys.remove(key)
+                return
+            }
             
             let object: StorageObject<T>
             if config.keepWhenEnteringBackground {
