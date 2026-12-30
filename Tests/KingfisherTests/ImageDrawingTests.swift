@@ -37,6 +37,13 @@ class ImageDrawingTests: XCTestCase {
         XCTAssertEqual(result.size, CGSize(width: 20, height: 20))
     }
     
+    func testImageBlurringWithZeroRadiusPreservesPixels() throws {
+        let image = KFCrossPlatformImage.quadrants(blockSize: 8)
+        let originalPixels = try XCTUnwrap(image.pixelRows())
+
+        XCTAssertEqual(image.kf.blurred(withRadius: 0).pixelRows(), originalPixels)
+    }
+
     func testImageBlurringRunsOneBoxBlurPassPerIteration() {
         // A white dot on black. The blur runs one box blur pass for a radius below 0.5, two passes below 1.5
         // and three passes above, all with the same box size.
