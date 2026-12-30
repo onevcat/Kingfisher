@@ -38,6 +38,9 @@ let provider = Base64ImageDataProvider(base64String: "\/9j\/4AAQSkZJRgABAQA...",
 imageView.kf.setImage(with: provider)
 ```
 
+Whitespace and newlines in the string are ignored. If it is not valid Base64, loading fails with
+``KingfisherError/ImageSettingErrorReason/dataProviderError(provider:error:)``.
+
 ### Generating image from AVAsset
 
 Employ ``AVAssetImageDataProvider`` to create an image from a video URL or `AVAsset` at a specified time, 
