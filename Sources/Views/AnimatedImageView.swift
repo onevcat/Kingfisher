@@ -202,6 +202,10 @@ open class AnimatedImageView: KFCrossPlatformImageView {
     /// `UIApplication.didEnterBackgroundNotification`. If the view was animating before entering background, it will
     /// prepare frames and resume animation on `UIApplication.willEnterForegroundNotification`.
     ///
+    /// Calling `startAnimating()` in the background is deferred until the app enters foreground, and `isAnimating` stays
+    /// `false` until then. Calling `stopAnimating()` in the background cancels the automatic resume. A view which stays
+    /// paused decodes its purged frames again when it resumes.
+    ///
     /// Default is `false`.
     public var purgeFramesOnBackground: Bool = false {
         didSet { updateBackgroundFramePurgeObserversIfNeeded() }
@@ -209,6 +213,10 @@ open class AnimatedImageView: KFCrossPlatformImageView {
 
     private var isBackgroundFramePurgeObserversAdded: Bool = false
     private var shouldResumeAnimationAfterForeground: Bool = false
+    // Only tracked while `purgeFramesOnBackground` is enabled.
+    private var isInBackground: Bool = false
+    // The purged frames have to be prepared again before playing.
+    private var areFramesPurged: Bool = false
 #endif
 
     // MARK: - Private property
@@ -403,11 +411,25 @@ open class AnimatedImageView: KFCrossPlatformImageView {
         guard let animator = animator else { return }
         guard !animator.isReachMaxRepeatCount else { return }
 
+        #if os(iOS)
+        if isInBackground {
+            shouldResumeAnimationAfterForeground = true
+            return
+        }
+        if areFramesPurged {
+            areFramesPurged = false
+            animator.prepareFramesAsynchronously()
+        }
+        #endif
         displayLink.isPaused = false
     }
     
     override open func stopAnimating() {
         super.stopAnimating()
+        #if os(iOS)
+        // Stopped while the app is in background, so it should not resume on foreground.
+        shouldResumeAnimationAfterForeground = false
+        #endif
         if isDisplayLinkInitialized {
             displayLink.isPaused = true
         }
@@ -451,6 +473,9 @@ open class AnimatedImageView: KFCrossPlatformImageView {
         animator?.cancel()
         animator = nil
         currentFrame = nil
+        #if os(iOS)
+        areFramesPurged = false
+        #endif
         if let image = image, let frameSource = image.kf.frameSource {
             #if os(macOS)
             let contentMode = imageScaling
@@ -534,6 +559,7 @@ open class AnimatedImageView: KFCrossPlatformImageView {
         center.removeObserver(self, name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         isBackgroundFramePurgeObserversAdded = false
+        isInBackground = false
     }
 
     @objc private func didEnterBackgroundNotification(_ notification: Notification) {
@@ -546,17 +572,20 @@ open class AnimatedImageView: KFCrossPlatformImageView {
 
     private func handleDidEnterBackground() {
         guard purgeFramesOnBackground else { return }
-        shouldResumeAnimationAfterForeground = isAnimating
+        let wasAnimating = isAnimating
         stopAnimating()
+        shouldResumeAnimationAfterForeground = wasAnimating
+        isInBackground = true
         purgeFrames(keepCurrentFrame: true)
+        areFramesPurged = true
     }
 
     private func handleWillEnterForeground() {
+        isInBackground = false
         guard purgeFramesOnBackground else { return }
         guard shouldResumeAnimationAfterForeground else { return }
         shouldResumeAnimationAfterForeground = false
         guard animator != nil, superview != nil, window != nil else { return }
-        animator?.prepareFramesAsynchronously()
         startAnimating()
     }
 #endif

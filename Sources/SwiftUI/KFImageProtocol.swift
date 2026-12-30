@@ -47,7 +47,7 @@ extension KFImageProtocol {
         ZStack {
             KFImageRenderer<HoldingView>(
                 context: context
-            ).id(context)
+            ).id(context.viewIdentity)
         }
     }
     
