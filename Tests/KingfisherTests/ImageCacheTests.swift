@@ -289,6 +289,39 @@ class ImageCacheTests: XCTestCase {
         waitForExpectations(timeout: 3, handler: nil)
     }
     
+    func testStoreProcessedGIFToDisk() async throws {
+        let size = CGSize(width: 20, height: 20)
+        let processors: [any ImageProcessor] = [
+            DownsamplingImageProcessor(size: size),
+            RoundCornerImageProcessor(cornerRadius: 5, targetSize: size)
+        ]
+        for processor in processors {
+            let options = KingfisherParsedOptionsInfo([.processor(processor)])
+            let image = try XCTUnwrap(processor.process(item: .data(testImageGIFData), options: options))
+
+            try await cache.store(image, original: testImageGIFData, forKey: "gif", options: options)
+            cache.clearMemoryCache()
+
+            let result = try await cache.retrieveImage(forKey: "gif", options: options)
+            XCTAssertEqual(result.cacheType, .disk)
+            XCTAssertEqual(result.image?.kf.size, image.kf.size)
+        }
+    }
+
+    func testDefaultCacheSerializerDoesNotFlattenAnimatedImageWithoutGIFData() throws {
+        struct FrameSource: ImageFrameSource {
+            let data: Data? = nil
+            let frameCount = 2
+            func frame(at index: Int, maxSize: CGSize?) -> CGImage? { testImage.kf.cgImage }
+            func duration(at index: Int) -> TimeInterval { 0.1 }
+        }
+        for preloadAll in [true, false] {
+            let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+                source: FrameSource(), options: .init(preloadAll: preloadAll)))
+            XCTAssertNil(DefaultCacheSerializer.default.data(with: image, original: testImageGIFData))
+        }
+    }
+
     func testStoreMultipleImages() {
         let exp = expectation(description: #function)
         storeMultipleImages {

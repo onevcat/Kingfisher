@@ -152,6 +152,9 @@ public struct CacheSerializationMemoryPolicy: Sendable {
 /// created from GIF data), the serializer will prefer the embedded GIF data and store it as GIF instead of falling
 /// back to PNG.
 ///
+/// If `original` is GIF data but the input `image` is a still image without embedded GIF data (for example, the result
+/// of a ``DownsamplingImageProcessor``), the image will be encoded as PNG data.
+///
 /// When the image is HDR (it uses the PQ or HLG transfer function) and `original` is JPEG or HEIC data with a gain
 /// map, the image is encoded in that format with an ISO gain map, so that the cached data keeps the HDR content. This
 /// is done only when decoding the data again applies the gain map: always on macOS 15 or later, and on iOS 18, tvOS 18
@@ -194,7 +197,17 @@ public struct DefaultCacheSerializer: CacheSerializer {
 
     public func data(with image: KFCrossPlatformImage, original: Data?) -> Data? {
         let format: ImageFormat = {
-            if let original = original { return original.kf.imageFormat }
+            if let original = original {
+                let originalFormat = original.kf.imageFormat
+                // Processors such as `DownsamplingImageProcessor` create a still image without GIF data from a GIF.
+                // Encode it as PNG. An animated image would lose its frames, so it is not encoded.
+                if originalFormat == .GIF, image.kf.gifRepresentation() == nil,
+                   image.kf.images == nil, image.kf.frameSource == nil
+                {
+                    return .unknown
+                }
+                return originalFormat
+            }
 
             if let animatedData = image.kf.gifRepresentation(), animatedData.kf.imageFormat == .GIF {
                 return .GIF
