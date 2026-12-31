@@ -361,7 +361,14 @@ open class ImageCache: @unchecked Sendable {
         
         ioQueue.async {
             let serializer = options.cacheSerializer
-            if let data = serializer.data(with: image, original: original) {
+            var data = serializer.data(with: image, original: original)
+            // A processor can turn a GIF into a still image without GIF data. Serialize it without the original then.
+            if data == nil, !options.processor.identifier.isEmpty, original?.kf.imageFormat == .GIF,
+               image.kf.images == nil, image.kf.frameSource == nil
+            {
+                data = serializer.data(with: image, original: nil)
+            }
+            if let data {
                 self.syncStoreToDisk(
                     data,
                     forKey: key,

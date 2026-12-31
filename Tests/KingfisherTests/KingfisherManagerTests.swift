@@ -1973,6 +1973,32 @@ class KingfisherManagerTests: XCTestCase {
         waitForExpectations(timeout: 3, handler: nil)
     }
     
+    func testProcessedGIFIsLoadedFromDiskCache() async throws {
+        let url = testURLs[0]
+        stub(url, data: testImageGIFData)
+        let processor = ResizingImageProcessor(referenceSize: CGSize(width: 8, height: 8))
+        let options: KingfisherOptionsInfo = [.processor(processor), .waitForCache]
+
+        let downloaded = try await manager.retrieveImage(with: url, options: options)
+        XCTAssertEqual(downloaded.cacheType, .none)
+
+        manager.cache.clearMemoryCache()
+        let cached = try await manager.retrieveImage(with: url, options: options)
+        XCTAssertEqual(cached.cacheType, .disk)
+        XCTAssertEqual(cached.image.kf.size, downloaded.image.kf.size)
+    }
+
+    func testDecodedFirstFrameDoesNotReplaceGIFInDiskCache() async throws {
+        let url = testURLs[0]
+        stub(url, data: testImageGIFData)
+        _ = try await manager.retrieveImage(
+            with: url, options: [.onlyLoadFirstFrame, .backgroundDecode, .waitForCache])
+
+        manager.cache.clearMemoryCache()
+        let image = try await manager.retrieveImage(with: url).image
+        XCTAssertEqual(image.kf.gifRepresentation(), testImageGIFData)
+    }
+
     // MARK: - Synchronous memory cache retrieving
 
     func testRetrieveImageInMemoryCacheSynchronously() async throws {
