@@ -362,9 +362,16 @@ open class ImageCache: @unchecked Sendable {
         ioQueue.async {
             let serializer = options.cacheSerializer
             var data = serializer.data(with: image, original: original)
+            // These options can also make a GIF still, but they are not part of the cache key. A still image must not be
+            // stored for the requests without them.
+            #if os(tvOS) || os(watchOS)
+            let isStillByOptions = options.onlyLoadFirstFrame || options.backgroundDecode
+            #else
+            let isStillByOptions = options.onlyLoadFirstFrame
+            #endif
             // A processor can turn a GIF into a still image without GIF data. Serialize it without the original then.
             if data == nil, !options.processor.identifier.isEmpty, original?.kf.imageFormat == .GIF,
-               image.kf.images == nil, image.kf.frameSource == nil
+               image.kf.images == nil, image.kf.frameSource == nil, !isStillByOptions
             {
                 data = serializer.data(with: image, original: nil)
             }

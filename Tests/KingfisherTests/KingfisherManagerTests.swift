@@ -1999,6 +1999,24 @@ class KingfisherManagerTests: XCTestCase {
         XCTAssertEqual(image.kf.gifRepresentation(), testImageGIFData)
     }
 
+    // The processor returns the GIF as it is. Only the background decoding can drop its data.
+    func testDecodedStillImageDoesNotReplaceProcessedGIFInDiskCache() async throws {
+        let decodingOptions: [KingfisherOptionsInfo] = [
+            [.backgroundDecode],
+            [.onlyLoadFirstFrame, .backgroundDecode]
+        ]
+        for (url, options) in zip(testURLs, decodingOptions) {
+            stub(url, data: testImageGIFData)
+            let processor = SimpleProcessor()
+            _ = try await manager.retrieveImage(
+                with: url, options: options + [.processor(processor), .waitForCache])
+
+            manager.cache.clearMemoryCache()
+            let image = try await manager.retrieveImage(with: url, options: [.processor(processor)]).image
+            XCTAssertEqual(image.kf.gifRepresentation(), testImageGIFData, "\(options)")
+        }
+    }
+
     // MARK: - Synchronous memory cache retrieving
 
     func testRetrieveImageInMemoryCacheSynchronously() async throws {
