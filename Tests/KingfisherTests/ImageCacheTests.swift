@@ -289,6 +289,72 @@ class ImageCacheTests: XCTestCase {
         waitForExpectations(timeout: 3, handler: nil)
     }
     
+    private func storedDiskData(
+        _ image: KFCrossPlatformImage, original: Data, options: KingfisherOptionsInfo
+    ) async throws -> Data? {
+        let key = UUID().uuidString
+        let options = KingfisherParsedOptionsInfo(options)
+        // Storing to disk throws when the image cannot be serialized.
+        try? await cache.store(image, original: original, forKey: key, options: options)
+        return try cache.diskStorage.value(forKey: key.computedKey(with: options.cacheProcessorIdentifier))
+    }
+
+    func testStoreStillImageProcessedFromGIF() async throws {
+        let processors: [any ImageProcessor] = [
+            ResizingImageProcessor(referenceSize: CGSize(width: 8, height: 8)),
+            DownsamplingImageProcessor(size: CGSize(width: 8, height: 8)),
+            RoundCornerImageProcessor(cornerRadius: 4)
+        ]
+        var preferOriginal = DefaultCacheSerializer()
+        preferOriginal.preferCacheOriginalData = true
+
+        for processor in processors {
+            let options: KingfisherOptionsInfo = [.processor(processor)]
+            let image = try XCTUnwrap(
+                processor.process(item: .data(testImageGIFData), options: KingfisherParsedOptionsInfo(options)))
+
+            let data = try await storedDiskData(image, original: testImageGIFData, options: options)
+            XCTAssertEqual(data?.kf.imageFormat, .PNG, processor.identifier)
+            XCTAssertEqual(data.flatMap { KFCrossPlatformImage(data: $0) }?.kf.size, image.kf.size)
+
+            // The processor runs again on the original data when the image is loaded.
+            let original = try await storedDiskData(
+                image, original: testImageGIFData, options: options + [.cacheSerializer(preferOriginal)])
+            XCTAssertEqual(original, testImageGIFData)
+        }
+    }
+
+    // PNG would keep only the first frame of these images.
+    func testStoreDoesNotReplaceAnimatedGIFWithStillImage() async throws {
+        struct FrameSource: ImageFrameSource {
+            let source: any ImageFrameSource
+            var data: Data? { nil }
+            var frameCount: Int { source.frameCount }
+            func frame(at index: Int, maxSize: CGSize?) -> CGImage? { source.frame(at: index, maxSize: maxSize) }
+            func duration(at index: Int) -> TimeInterval { source.duration(at: index) }
+        }
+        let processed: KingfisherOptionsInfo = [.processor(SimpleProcessor())]
+        let gif = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            data: testImageGIFData, options: .init()))
+        let gifData = try await storedDiskData(gif, original: testImageGIFData, options: processed)
+        XCTAssertEqual(gifData, testImageGIFData)
+
+        let source = FrameSource(source: try XCTUnwrap(gif.kf.frameSource))
+        for preloadAll in [false, true] {
+            let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+                source: source, options: .init(preloadAll: preloadAll)))
+            let data = try await storedDiskData(image, original: testImageGIFData, options: processed)
+            XCTAssertNil(data)
+        }
+
+        // Without a processor, the still image must not be stored under the key of the original GIF.
+        let still = try XCTUnwrap(KFCrossPlatformImage(data: testImageGIFData))
+        for options in [[], [.preferHighDynamicRange]] as [KingfisherOptionsInfo] {
+            let data = try await storedDiskData(still, original: testImageGIFData, options: options)
+            XCTAssertNil(data)
+        }
+    }
+
     func testStoreMultipleImages() {
         let exp = expectation(description: #function)
         storeMultipleImages {
