@@ -46,6 +46,9 @@ public protocol CacheSerializer: Sendable {
     ///   - original: The original data that was just downloaded.
     ///   If the image is retrieved from the cache instead of being downloaded, it will be `nil`.
     /// - Returns: The data object for storing to disk, or `nil` when no valid data can be serialized.
+    ///
+    /// > When a processor turns a GIF into a still image and this method returns `nil`, ``ImageCache`` can call it again
+    /// > with `original` set to `nil`. To keep such an image out of the disk cache, return `nil` for that call too.
     func data(with image: KFCrossPlatformImage, original: Data?) -> Data?
 
     /// Retrieves an image from the provided serialized data.
