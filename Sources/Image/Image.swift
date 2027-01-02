@@ -140,6 +140,19 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
     }
     #endif
     
+    /// The scale that the image was created for.
+    ///
+    /// It is the same as `scale`, but not for an animated image whose frames were downsampled to limit their memory
+    /// (see ``GIFAnimatedImage``). The scale of such an image is smaller, by the ratio of the downsampling.
+    var creationScale: CGFloat {
+        #if !os(macOS)
+        if images != nil, let options = imageCreatingOptions, options.preloadAll, options.scale > 0 {
+            return options.scale
+        }
+        #endif
+        return scale
+    }
+
     /// The custom frame source for the current image.
     public private(set) var frameSource: (any ImageFrameSource)? {
         get { return getAssociatedObject(base, imageSourceKey) }
@@ -416,8 +429,8 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
         preloadedByteLimit: Int
     ) -> KFCrossPlatformImage? {
         #if os(macOS)
-        // `preloadedByteLimit` has no effect here. No view shows the frames in `images`, thus they are not decoded
-        // and there is no memory to limit.
+        // `preloadedByteLimit` has no effect here. No view plays the frames in `images`, so a view does not keep
+        // all of them decoded in memory.
         guard let animatedImage = GIFAnimatedImage(from: source, options: options) else {
             return nil
         }

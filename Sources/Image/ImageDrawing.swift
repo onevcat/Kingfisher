@@ -572,14 +572,16 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
     /// > This method is only applicable to CG-based images. The current image scale is preserved.
     /// > For any non-CG-based image, the `base` image itself is returned.
     public func scaled(to scale: CGFloat) -> KFCrossPlatformImage {
-        guard scale != self.scale else {
+        let currentScale = creationScale
+        guard scale != currentScale else {
             return base
         }
         guard let cgImage = cgImage else {
             assertionFailure("[Kingfisher] Scaling only works for CG-based image.")
             return base
         }
-        return KingfisherWrapper.image(cgImage: cgImage, scale: scale, refImage: base)
+        // Downsampled frames keep their ratio to the scale, so that the size in points follows the new scale.
+        return KingfisherWrapper.image(cgImage: cgImage, scale: scale * (self.scale / currentScale), refImage: base)
     }
 }
 

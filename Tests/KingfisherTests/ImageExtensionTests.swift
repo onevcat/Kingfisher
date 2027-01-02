@@ -248,7 +248,168 @@ class ImageExtensionTests: XCTestCase {
         XCTAssertEqual(image.scale, 2.0)
         XCTAssertEqual(image.size, CGSize(width: 182.5, height: 180))
     }
+
+    // The scale of an image with downsampled frames is not the scale it was created for. A processor must not see
+    // this as a request for another scale, which makes a still image.
+    func testDefaultProcessorKeepsDownsampledAnimatedImage() throws {
+        let options = KingfisherParsedOptionsInfo([.scaleFactor(2.0), .preloadAllAnimationData])
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: testGIFFrameSource(),
+            options: options.imageCreatingOptions,
+            preloadedByteLimit: testGIFDecodedByteCount / 4
+        ))
+        XCTAssertLessThan(image.scale, 2.0)
+
+        let processed = try XCTUnwrap(DefaultImageProcessor.default.process(item: .image(image), options: options))
+
+        XCTAssertTrue(processed === image)
+        XCTAssertEqual(processed.kf.images?.count, 8)
+        XCTAssertEqual(processed.kf.gifRepresentation(), testImageGIFData)
+        XCTAssertEqual(processed.size.width, 182.5, accuracy: 0.001)
+    }
+
+    func testScalingAnimatedImageToOtherScaleDoesNotChange() throws {
+        let options = ImageCreatingOptions(scale: 2.0, preloadAll: true)
+        let fullImage = try XCTUnwrap(
+            KingfisherWrapper<KFCrossPlatformImage>.animatedImage(data: testImageGIFData, options: options)
+        )
+        let downsampled = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: testGIFFrameSource(), options: options, preloadedByteLimit: testGIFDecodedByteCount / 4
+        ))
+
+        XCTAssertTrue(fullImage.kf.scaled(to: 2.0) === fullImage)
+        XCTAssertEqual(fullImage.kf.scaled(to: 3.0).scale, 3.0)
+        for image in [fullImage, downsampled] {
+            // The result is a still image of the first frame. Its size in points follows the new scale.
+            let scaled = image.kf.scaled(to: 3.0)
+            XCTAssertNil(scaled.kf.images)
+            XCTAssertEqual(scaled.size.width, 365.0 / 3.0, accuracy: 0.001)
+        }
+    }
+
+    func testPreloadAllFitsThinFramesInByteLimit() throws {
+        // The short edge of a frame cannot be less than one pixel, so the long edge must take all the reduction.
+        let data = try makeGIFData(width: 100, height: 1, frameCount: 4)
+        let byteLimit = 100 * 1 * 4 * 4 / 4
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: frameSource(of: data), options: ImageCreatingOptions(preloadAll: true), preloadedByteLimit: byteLimit
+        ))
+
+        let frames = try XCTUnwrap(image.kf.images)
+        XCTAssertEqual(frames.count, 4)
+        let decodedByteCount = try frames.reduce(0) {
+            let cgImage = try XCTUnwrap($1.cgImage)
+            return $0 + cgImage.width * cgImage.height * 4
+        }
+        XCTAssertLessThanOrEqual(decodedByteCount, byteLimit)
+        XCTAssertGreaterThan(decodedByteCount, byteLimit * 9 / 10)
+        XCTAssertEqual(image.size.width, 100, accuracy: 0.001)
+    }
+
+    func testPreloadAllFitsPortraitFramesInByteLimit() throws {
+        let data = try makeGIFData(width: 30, height: 100, frameCount: 4)
+        let byteLimit = 30 * 100 * 4 * 4 / 4
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: frameSource(of: data), options: ImageCreatingOptions(preloadAll: true), preloadedByteLimit: byteLimit
+        ))
+
+        let frames = try XCTUnwrap(image.kf.images)
+        XCTAssertEqual(frames.count, 4)
+        let decodedByteCount = try frames.reduce(0) {
+            let cgImage = try XCTUnwrap($1.cgImage)
+            XCTAssertGreaterThan(cgImage.height, cgImage.width)
+            return $0 + cgImage.width * cgImage.height * 4
+        }
+        XCTAssertLessThanOrEqual(decodedByteCount, byteLimit)
+        XCTAssertGreaterThan(decodedByteCount, byteLimit * 9 / 10)
+        XCTAssertEqual(image.size.height, 100, accuracy: 0.001)
+        XCTAssertEqual(image.size.width, 30, accuracy: 1 / image.scale)
+    }
+
+    // A still image is not the subject of the limit. The cache also does not create it again for other options.
+    func testPreloadedByteLimitDoesNotApplyToSingleFrameGIF() throws {
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: frameSource(of: testImageSingleFrameGIFData),
+            options: ImageCreatingOptions(scale: 2.0, preloadAll: true),
+            preloadedByteLimit: 1
+        ))
+
+        XCTAssertEqual(image.kf.images?.count, 1)
+        XCTAssertEqual(image.cgImage?.width, 120)
+        XCTAssertEqual(image.cgImage?.height, 64)
+        XCTAssertEqual(image.scale, 2.0)
+    }
+
+    func testPreloadAllRequestsEachFrameOnceWithinByteLimit() throws {
+        let maxSizes = LockIsolated<[CGSize?]>([])
+        let source = RecordingFrameSource(base: testGIFFrameSource(), maxSizes: maxSizes, onFrame: nil)
+        let image = KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: source, options: ImageCreatingOptions(preloadAll: true), preloadedByteLimit: testGIFDecodedByteCount
+        )
+
+        XCTAssertEqual(image?.kf.images?.count, 8)
+        XCTAssertEqual(maxSizes.value.count, 8)
+    }
+
+    func testPreloadAllDoesNotRequestFramesOfEmptySource() {
+        struct EmptyFrameSource: ImageFrameSource {
+            let requestCount = LockIsolated(0)
+            var data: Data? { nil }
+            var frameCount: Int { 0 }
+            func frame(at index: Int, maxSize: CGSize?) -> CGImage? {
+                requestCount.withValue { $0 += 1 }
+                return nil
+            }
+            func duration(at index: Int) -> TimeInterval { 0 }
+        }
+
+        let source = EmptyFrameSource()
+        let image = KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: source, options: ImageCreatingOptions(preloadAll: true), preloadedByteLimit: 1
+        )
+
+        XCTAssertNil(image)
+        XCTAssertEqual(source.requestCount.value, 0)
+    }
     #endif
+
+    // ImageIO rounds the short edge of a thumbnail to the nearest pixel. For a thin frame, a long edge that is one
+    // pixel shorter can give the same short edge.
+    func testFrameSourceFitsThinFrameInMaxSize() throws {
+        let frameSource = try frameSource(of: makeGIFData(width: 100, height: 10, frameCount: 1))
+
+        for maxSize in [CGSize(width: 56, height: 5.6), CGSize(width: 55.4, height: 5.54), CGSize(width: 99, height: 9.9)] {
+            let frame = try XCTUnwrap(frameSource.frame(at: 0, maxSize: maxSize), "\(maxSize)")
+            XCTAssertLessThanOrEqual(CGFloat(frame.width), maxSize.width, "\(maxSize)")
+            XCTAssertLessThanOrEqual(CGFloat(frame.height), maxSize.height, "\(maxSize)")
+            XCTAssertGreaterThanOrEqual(CGFloat(frame.height), maxSize.height.rounded(.down), "\(maxSize)")
+        }
+    }
+
+    private func frameSource(of data: Data) throws -> CGImageFrameSource {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        return CGImageFrameSource(data: data, imageSource: source, options: nil)
+    }
+
+    // A GIF with opaque frames of different gray levels.
+    private func makeGIFData(width: Int, height: Int, frameCount: Int) throws -> Data {
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(
+            CGImageDestinationCreateWithData(data, "com.compuserve.gif" as CFString, frameCount, nil)
+        )
+        let frameProperties = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.1]] as CFDictionary
+        for index in 0..<frameCount {
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.setFillColor(gray: CGFloat(index + 1) / CGFloat(frameCount + 1), alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), frameProperties)
+        }
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
 
     // The decoded size of all frames of the test GIF: 8 frames of 365 x 360 pixels.
     private var testGIFDecodedByteCount: Int { 365 * 360 * 4 * 8 }
