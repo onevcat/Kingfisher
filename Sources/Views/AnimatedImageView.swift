@@ -74,8 +74,9 @@ let KFRunLoopModeCommon = RunLoop.Mode.common
 /// using a normal image view to load GIF data, you could give this class a try.
 ///
 /// A normal `UIImageView` keeps all the decoded frames in memory, and Kingfisher downsamples the frames of a large
-/// GIF image for it (see ``KingfisherOptionsInfoItem/preloadAllAnimationData``). ``AnimatedImageView`` does not have
-/// this limit. Use it to show a large GIF image, or many GIF images at the same time.
+/// GIF image for it (see ``KingfisherOptionsInfoItem/preloadAllAnimationData``). ``AnimatedImageView`` keeps only
+/// some decoded frames in memory, and by default it decodes them at the size of the view. Use it to show a large GIF
+/// image, or many GIF images at the same time.
 ///
 /// Kingfisher supports setting GIF animated data to either `UIImageView` or ``AnimatedImageView`` out of the box. So
 /// it would be fairly easy to switch between them.

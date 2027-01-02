@@ -108,15 +108,15 @@ efficient balance between image quality and resource utilization.
 
 A `UIImageView` decodes all the frames of a GIF image and keeps them in memory while it shows the image. The memory 
 increases with the pixel size and the frame count. For example, a GIF image with 170 frames of 1600 x 634 pixels 
-needs approximately 660 MB.
+needs about 658 MiB.
 
-To prevent a memory problem, Kingfisher downsamples the frames for a `UIImageView` when their decoded size at full 
-size is more than 128 MB. The image keeps all its frames, its duration and its size in points, but it has fewer 
-pixels. Smaller GIF images do not change.
+To prevent a memory problem, Kingfisher downsamples the frames for a `UIImageView` when their estimated decoded size 
+at full size is more than 128 MiB. The image keeps all its frames, its duration and approximately the same size in 
+points, but it has fewer pixels. Smaller GIF images do not change.
 
-To show a large GIF image at its full resolution, or to show many GIF images at the same time, use 
-``AnimatedImageView`` (or ``KFAnimatedImage`` in SwiftUI). It decodes only some frames in advance, at the size of the 
-view:
+To show a large GIF image, or to show many GIF images at the same time, use ``AnimatedImageView`` (or 
+``KFAnimatedImage`` in SwiftUI). It keeps only some decoded frames in memory, and by default it decodes them at the 
+size of the view:
 
 ```swift
 let imageView = AnimatedImageView()
