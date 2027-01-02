@@ -37,6 +37,10 @@ public struct ImageCreatingOptions: Equatable {
     public var duration: TimeInterval
 
     /// For an animated image, indicates whether or not all frames should be loaded before displaying.
+    ///
+    /// On platforms other than macOS, the frames are downsampled when their decoded size at full size is more than
+    /// 128 MB. The scale of the image decreases by the same ratio, so that its size in points does not change. See
+    /// ``KingfisherOptionsInfoItem/preloadAllAnimationData`` for details.
     public var preloadAll: Bool
 
     /// For an animated image, indicates whether only the first image should be
@@ -77,16 +81,35 @@ public struct ImageCreatingOptions: Equatable {
 /// Represents the decoding for a GIF image. This class extracts frames from an ``ImageFrameSource``, and then
 /// holds the images for later use.
 public class GIFAnimatedImage {
+    /// The default limit, in bytes, for the decoded size of all frames of an image that is created with
+    /// ``ImageCreatingOptions/preloadAll``.
+    ///
+    /// An image view decodes all these frames and keeps them in memory while it shows the image. The limit keeps the
+    /// frames of common GIF files at their full size, for example 60 frames of 500 x 500 pixels (60 MB). It is also
+    /// small enough to show some images at the limit at the same time on a device with 2 GB of memory.
+    static let defaultPreloadedByteLimit = 128 * 1024 * 1024
+
     let images: [KFCrossPlatformImage]
     let duration: TimeInterval
     
-    init?(from frameSource: any ImageFrameSource, options: ImageCreatingOptions) {
+    /// Creates the frame images from a frame source.
+    ///
+    /// - Parameters:
+    ///   - frameSource: The frame source from which the frames are extracted.
+    ///   - options: The options to use when creating the frame images.
+    ///   - byteLimit: The limit, in bytes, for the decoded size of all frames. If the frames at full size do not fit,
+    ///                all of them are downsampled by the same ratio. The scale of the frame images decreases by this
+    ///                ratio too, so that their size in points does not change. `nil` means no limit.
+    init?(from frameSource: any ImageFrameSource, options: ImageCreatingOptions, byteLimit: Int? = nil) {
         let frameCount = frameSource.frameCount
         var images = [KFCrossPlatformImage]()
         var gifDuration = 0.0
+        let downsampling = options.onlyFirstFrame ? nil : byteLimit.flatMap {
+            Self.downsampling(of: frameSource, fitting: $0)
+        }
         
         for i in 0 ..< frameCount {
-            guard let imageRef = frameSource.frame(at: i) else {
+            guard let imageRef = frameSource.frame(at: i, maxSize: downsampling?.frameSize) else {
                 return nil
             }
             
@@ -96,11 +119,38 @@ public class GIFAnimatedImage {
                 // Get current animated GIF frame duration
                 gifDuration += frameSource.duration(at: i)
             }
-            images.append(KingfisherWrapper.image(cgImage: imageRef, scale: options.scale, refImage: nil))
+
+            var scale = options.scale
+            if let fullLongEdge = downsampling?.fullLongEdge {
+                // The frame source can ignore the max size, so use the size of the frame that it returns.
+                scale *= CGFloat(max(imageRef.width, imageRef.height)) / fullLongEdge
+            }
+            images.append(KingfisherWrapper.image(cgImage: imageRef, scale: scale, refImage: nil))
             if options.onlyFirstFrame { break }
         }
         self.images = images
         self.duration = gifDuration
+    }
+
+    // The frame size that makes the decoded frames of `frameSource` fit in `byteLimit`, with the long edge of the
+    // frames at full size. `nil` if the frames at full size fit.
+    private static func downsampling(
+        of frameSource: any ImageFrameSource,
+        fitting byteLimit: Int
+    ) -> (frameSize: CGSize, fullLongEdge: CGFloat)? {
+        // All frames of an animated image have the size of the first one. ImageIO does not decode a frame to create
+        // its `CGImage`, so this does not cost the memory that the limit is for.
+        guard let firstFrame = frameSource.frame(at: 0) else { return nil }
+        let width = CGFloat(firstFrame.width)
+        let height = CGFloat(firstFrame.height)
+
+        // A frame is decoded to four bytes for each pixel.
+        let byteCount = width * height * 4 * CGFloat(frameSource.frameCount)
+        guard byteCount > CGFloat(byteLimit) else { return nil }
+
+        let ratio = (CGFloat(max(byteLimit, 0)) / byteCount).squareRoot()
+        let frameSize = CGSize(width: max(1, width * ratio), height: max(1, height * ratio))
+        return (frameSize, max(width, height))
     }
     
     convenience init?(from imageSource: CGImageSource, for info: [String: Any], options: ImageCreatingOptions) {

@@ -126,6 +126,137 @@ class ImageExtensionTests: XCTestCase {
         XCTAssertNotNil(image, "The image should be initiated.")
         XCTAssertNil(image.kf.images, "The image should be nil")
     }
+
+    func testPreloadAllKeepsFullFramesWithinByteLimit() throws {
+        let options = ImageCreatingOptions(scale: 2.0, preloadAll: true)
+        let limited = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: testGIFFrameSource(), options: options, preloadedByteLimit: testGIFDecodedByteCount
+        ))
+        let byDefault = try XCTUnwrap(
+            KingfisherWrapper<KFCrossPlatformImage>.animatedImage(data: testImageGIFData, options: options)
+        )
+
+        for image in [limited, byDefault] {
+            let frames = try XCTUnwrap(image.kf.images)
+            XCTAssertEqual(frames.count, 8)
+            for frame in frames {
+                XCTAssertEqual(frame.kf.cgImage?.width, 365)
+                XCTAssertEqual(frame.kf.cgImage?.height, 360)
+            }
+            #if !os(macOS)
+            XCTAssertEqual(image.scale, 2.0)
+            XCTAssertEqual(image.size, CGSize(width: 182.5, height: 180))
+            #endif
+        }
+    }
+
+    #if os(macOS)
+    // The frames in `kf.images` on macOS are not decoded, so there is nothing to limit.
+    func testPreloadedByteLimitKeepsFullFramesOnMacOS() throws {
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: testGIFFrameSource(), options: ImageCreatingOptions(preloadAll: true), preloadedByteLimit: 1
+        ))
+
+        let frames = try XCTUnwrap(image.kf.images)
+        XCTAssertEqual(frames.count, 8)
+        for frame in frames {
+            XCTAssertEqual(frame.kf.size, CGSize(width: 365, height: 360))
+        }
+    }
+    #else
+    func testPreloadAllDownsamplesFramesAboveByteLimit() throws {
+        let options = ImageCreatingOptions(scale: 2.0, preloadAll: true)
+        let fullImage = try XCTUnwrap(
+            KingfisherWrapper<KFCrossPlatformImage>.animatedImage(data: testImageGIFData, options: options)
+        )
+        let byteLimit = testGIFDecodedByteCount / 4
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: testGIFFrameSource(), options: options, preloadedByteLimit: byteLimit
+        ))
+
+        // The animation does not change.
+        let frames = try XCTUnwrap(image.kf.images)
+        XCTAssertEqual(frames.count, 8)
+        XCTAssertEqual(image.kf.imageFrameCount, 8)
+        XCTAssertEqual(image.duration, fullImage.duration, accuracy: 0.001)
+        XCTAssertEqual(image.kf.gifRepresentation(), testImageGIFData)
+
+        // The frames fit in the limit, and they are not smaller than necessary.
+        let pixelSizes = try frames.map { frame -> [Int] in
+            let cgImage = try XCTUnwrap(frame.cgImage)
+            return [cgImage.width, cgImage.height]
+        }
+        XCTAssertEqual(Set(pixelSizes).count, 1, "All frames should have the same pixel size")
+        let decodedByteCount = pixelSizes.reduce(0) { $0 + $1[0] * $1[1] * 4 }
+        XCTAssertLessThanOrEqual(decodedByteCount, byteLimit)
+        XCTAssertGreaterThan(decodedByteCount, byteLimit * 9 / 10)
+
+        // The size in points does not change. Only the long edge can be exact, because a frame has whole pixels.
+        XCTAssertEqual(fullImage.size, CGSize(width: 182.5, height: 180))
+        XCTAssertEqual(image.size.width, fullImage.size.width, accuracy: 0.001)
+        XCTAssertEqual(image.size.height, fullImage.size.height, accuracy: 1 / image.scale)
+        for frame in frames {
+            XCTAssertEqual(frame.size, image.size)
+        }
+    }
+
+    func testPreloadedByteLimitDoesNotApplyToOnlyFirstFrame() throws {
+        let options = ImageCreatingOptions(scale: 2.0, preloadAll: true, onlyFirstFrame: true)
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: testGIFFrameSource(), options: options, preloadedByteLimit: 1
+        ))
+
+        XCTAssertNil(image.kf.images)
+        XCTAssertEqual(image.cgImage?.width, 365)
+        XCTAssertEqual(image.cgImage?.height, 360)
+        XCTAssertEqual(image.scale, 2.0)
+    }
+
+    func testPreloadedByteLimitDoesNotApplyWithoutPreloadAll() throws {
+        let options = ImageCreatingOptions(scale: 2.0)
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: testGIFFrameSource(), options: options, preloadedByteLimit: 1
+        ))
+
+        XCTAssertNil(image.kf.images)
+        XCTAssertEqual(image.cgImage?.width, 365)
+        XCTAssertEqual(image.cgImage?.height, 360)
+        XCTAssertEqual(image.scale, 2.0)
+        let frameSource = try XCTUnwrap(image.kf.frameSource)
+        XCTAssertEqual(frameSource.frame(at: 1)?.width, 365)
+        XCTAssertEqual(frameSource.frame(at: 1)?.height, 360)
+    }
+
+    func testPreloadAllKeepsScaleWhenFrameSourceDoesNotDownsample() throws {
+        struct FullSizeFrameSource: ImageFrameSource {
+            let base: CGImageFrameSource
+            var data: Data? { base.data }
+            var frameCount: Int { base.frameCount }
+            func frame(at index: Int, maxSize: CGSize?) -> CGImage? { base.frame(at: index, maxSize: nil) }
+            func duration(at index: Int) -> TimeInterval { base.duration(at: index) }
+        }
+
+        let options = ImageCreatingOptions(scale: 2.0, preloadAll: true)
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: FullSizeFrameSource(base: testGIFFrameSource()),
+            options: options,
+            preloadedByteLimit: testGIFDecodedByteCount / 4
+        ))
+
+        XCTAssertEqual(image.kf.images?.count, 8)
+        XCTAssertEqual(image.cgImage?.width, 365)
+        XCTAssertEqual(image.scale, 2.0)
+        XCTAssertEqual(image.size, CGSize(width: 182.5, height: 180))
+    }
+    #endif
+
+    // The decoded size of all frames of the test GIF: 8 frames of 365 x 360 pixels.
+    private var testGIFDecodedByteCount: Int { 365 * 360 * 4 * 8 }
+
+    private func testGIFFrameSource() -> CGImageFrameSource {
+        let source = CGImageSourceCreateWithData(testImageGIFData as CFData, nil)!
+        return CGImageFrameSource(data: testImageGIFData, imageSource: source, options: nil)
+    }
     
     func testSizeContent() {
         func getRatio(image: KFCrossPlatformImage) -> CGFloat {

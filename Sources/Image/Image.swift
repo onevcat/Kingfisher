@@ -401,7 +401,23 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
     /// - Returns: An `Image` object representing the animated image. It consists of an array of image frames, each with a
     ///            specific duration. Returns `nil` if any issues arise during animated image creation.
     public static func animatedImage(source: any ImageFrameSource, options: ImageCreatingOptions, baseImage: KFCrossPlatformImage? = nil) -> KFCrossPlatformImage? {
+        return animatedImage(
+            source: source,
+            options: options,
+            baseImage: baseImage,
+            preloadedByteLimit: GIFAnimatedImage.defaultPreloadedByteLimit
+        )
+    }
+
+    static func animatedImage(
+        source: any ImageFrameSource,
+        options: ImageCreatingOptions,
+        baseImage: KFCrossPlatformImage? = nil,
+        preloadedByteLimit: Int
+    ) -> KFCrossPlatformImage? {
         #if os(macOS)
+        // `preloadedByteLimit` has no effect here. No view shows the frames in `images`, thus they are not decoded
+        // and there is no memory to limit.
         guard let animatedImage = GIFAnimatedImage(from: source, options: options) else {
             return nil
         }
@@ -428,7 +444,9 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
         var image: KFCrossPlatformImage?
         if options.preloadAll || options.onlyFirstFrame {
             // Use `images` image if you want to preload all animated data
-            guard let animatedImage = GIFAnimatedImage(from: source, options: options) else {
+            guard let animatedImage = GIFAnimatedImage(
+                from: source, options: options, byteLimit: preloadedByteLimit
+            ) else {
                 return nil
             }
             if options.onlyFirstFrame {
