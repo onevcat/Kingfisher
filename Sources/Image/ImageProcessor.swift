@@ -145,10 +145,22 @@ public struct DefaultImageProcessor: ImageProcessor {
     public func process(item: ImageProcessItem, options: KingfisherParsedOptionsInfo) -> KFCrossPlatformImage? {
         switch item {
         case .image(let image):
-            return image.kf.scaled(to: options.scaleFactor)
+            return image.kf.scaled(toScaleFactor: options.scaleFactor)
         case .data(let data):
             return KingfisherWrapper.image(data: data, options: options.imageCreatingOptions)
         }
+    }
+}
+
+extension KingfisherWrapper where Base: KFCrossPlatformImage {
+    // `scaled(to:)` for the scale factor of the options. The scale of an animated image with downsampled frames is
+    // smaller than the scale factor that it was created for. For that scale factor the image is already correct. For
+    // another one, the target scale keeps the ratio of the downsampling, so that the size in points is correct.
+    fileprivate func scaled(toScaleFactor scaleFactor: CGFloat) -> KFCrossPlatformImage {
+        guard let creationScale = scaleBeforeFrameDownsampling, creationScale > 0 else {
+            return scaled(to: scaleFactor)
+        }
+        return scaleFactor == creationScale ? base : scaled(to: scaleFactor * scale / creationScale)
     }
 }
 

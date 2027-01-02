@@ -44,6 +44,7 @@ nonisolated(unsafe) private let animatedImageDataKey = malloc(1)!
 nonisolated(unsafe) private let imageFrameCountKey = malloc(1)!
 nonisolated(unsafe) private let imageSourceKey = malloc(1)!
 nonisolated(unsafe) private let imageCreatingOptionsKey = malloc(1)!
+nonisolated(unsafe) private let scaleBeforeFrameDownsamplingKey = malloc(1)!
 nonisolated(unsafe) private let prefersHighDynamicRangeKey = malloc(1)!
 #if os(macOS)
 nonisolated(unsafe) private let imagesKey = malloc(1)!
@@ -140,6 +141,17 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
     }
     #endif
     
+    /// The scale that the image was created for, if its frames were downsampled to limit their memory (see
+    /// ``GIFAnimatedImage``). The scale of such an image is smaller, by the ratio of the downsampling. `nil` for all
+    /// other images.
+    ///
+    /// `copyKingfisherState(to:)` does not copy this value. It describes the pixels and the scale of this image, and
+    /// the target is a different image with its own pixels and scale.
+    private(set) var scaleBeforeFrameDownsampling: CGFloat? {
+        get { return getAssociatedObject(base, scaleBeforeFrameDownsamplingKey) }
+        nonmutating set { setRetainedAssociatedObject(base, scaleBeforeFrameDownsamplingKey, newValue) }
+    }
+
     /// The custom frame source for the current image.
     public private(set) var frameSource: (any ImageFrameSource)? {
         get { return getAssociatedObject(base, imageSourceKey) }
@@ -401,7 +413,23 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
     /// - Returns: An `Image` object representing the animated image. It consists of an array of image frames, each with a
     ///            specific duration. Returns `nil` if any issues arise during animated image creation.
     public static func animatedImage(source: any ImageFrameSource, options: ImageCreatingOptions, baseImage: KFCrossPlatformImage? = nil) -> KFCrossPlatformImage? {
+        return animatedImage(
+            source: source,
+            options: options,
+            baseImage: baseImage,
+            preloadedByteLimit: GIFAnimatedImage.defaultPreloadedByteLimit
+        )
+    }
+
+    static func animatedImage(
+        source: any ImageFrameSource,
+        options: ImageCreatingOptions,
+        baseImage: KFCrossPlatformImage? = nil,
+        preloadedByteLimit: Int
+    ) -> KFCrossPlatformImage? {
         #if os(macOS)
+        // `preloadedByteLimit` has no effect here. No view plays the frames in `images`, so a view does not keep
+        // all of them decoded in memory.
         guard let animatedImage = GIFAnimatedImage(from: source, options: options) else {
             return nil
         }
@@ -428,7 +456,9 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
         var image: KFCrossPlatformImage?
         if options.preloadAll || options.onlyFirstFrame {
             // Use `images` image if you want to preload all animated data
-            guard let animatedImage = GIFAnimatedImage(from: source, options: options) else {
+            guard let animatedImage = GIFAnimatedImage(
+                from: source, options: options, byteLimit: preloadedByteLimit
+            ) else {
                 return nil
             }
             if options.onlyFirstFrame {
@@ -436,6 +466,9 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
             } else {
                 let duration = options.duration <= 0.0 ? animatedImage.duration : options.duration
                 image = .animatedImage(with: animatedImage.images, duration: duration)
+                if animatedImage.isDownsampled {
+                    image?.kf.scaleBeforeFrameDownsampling = options.scale
+                }
             }
             image?.kf.animatedImageData = source.data
         } else {

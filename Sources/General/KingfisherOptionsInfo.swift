@@ -147,6 +147,13 @@ public enum KingfisherOptionsInfoItem: Sendable {
     /// for displaying GIF images: ``AnimatedImageView``, which does not preload all data, consumes less memory, but uses
     /// more CPU during display; and a regular image view (`UIImageView` or `NSImageView`), which loads all data at
     /// once, consumes more memory, but decodes image frames only once.
+    ///
+    /// A `UIImageView` keeps all the decoded frames in memory while it shows the image. To limit this memory,
+    /// Kingfisher downsamples the frames when their estimated decoded size at full size is more than 128 MiB. The
+    /// image keeps all its frames, its duration and approximately the same size in points, but it has fewer pixels.
+    /// To show a large GIF image, or to show many GIF images at the same time, use ``AnimatedImageView`` or
+    /// ``KFAnimatedImage``. They keep only some decoded frames in memory, and by default they decode the frames at
+    /// the size of the view.
     case preloadAllAnimationData
     
     /// The contained ``ImageDownloadRequestModifier`` will be used to alter the request before it is sent.

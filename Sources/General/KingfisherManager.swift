@@ -1093,14 +1093,20 @@ public class KingfisherManager: @unchecked Sendable {
         targetCache.retrieveImage(forKey: key, options: options) { result in
             guard let completionHandler = completionHandler else { return }
 
-            // TODO: Optimize it when we can use async across all the project.
-            @Sendable func checkResultImageAndCallback(_ inputImage: KFCrossPlatformImage) {
-                var image = inputImage
-                if image.kf.imageFrameCount != nil && image.kf.imageFrameCount != 1, options.imageCreatingOptions != image.kf.imageCreatingOptions, let data = image.kf.animatedImageData {
-                    // Recreate animated image representation when loaded in different options.
-                    // https://github.com/onevcat/Kingfisher/issues/1923
-                    image = options.processor.process(item: .data(data), options: options) ?? .init()
+            // An animated image created with other options must be created again.
+            // https://github.com/onevcat/Kingfisher/issues/1923
+            @Sendable func animatedDataToRecreate(_ image: KFCrossPlatformImage) -> Data? {
+                guard image.kf.imageFrameCount != nil, image.kf.imageFrameCount != 1,
+                      options.imageCreatingOptions != image.kf.imageCreatingOptions
+                else {
+                    return nil
                 }
+                return image.kf.animatedImageData
+            }
+
+            // TODO: Optimize it when we can use async across all the project.
+            @Sendable func modifyImageAndCallback(_ inputImage: KFCrossPlatformImage) {
+                var image = inputImage
                 if let modifier = options.imageModifier {
                     image = modifier.modify(image)
                 }
@@ -1123,9 +1129,18 @@ public class KingfisherManager: @unchecked Sendable {
                         return
                     }
 
-                    if options.cacheSerializer.originalDataUsed {
-                        let processor = options.processor
-                        (options.processingQueue ?? self.processingQueue).execute {
+                    let processesAgain = options.cacheSerializer.originalDataUsed
+                    guard processesAgain || animatedDataToRecreate(image) != nil else {
+                        modifyImageAndCallback(image)
+                        return
+                    }
+
+                    // Processing an image, or creating an animated image again, can decode many frames. Do that
+                    // on the processing queue.
+                    let processor = options.processor
+                    (options.processingQueue ?? self.processingQueue).execute {
+                        var image = image
+                        if processesAgain {
                             let item = ImageProcessItem.image(image)
                             guard let processedImage = processor.process(item: item, options: options) else {
                                 let error = KingfisherError.processorError(
@@ -1133,12 +1148,14 @@ public class KingfisherManager: @unchecked Sendable {
                                 options.callbackQueue.execute { completionHandler(.failure(error)) }
                                 return
                             }
-                            options.callbackQueue.execute {
-                                checkResultImageAndCallback(processedImage)
-                            }
+                            image = processedImage
                         }
-                    } else {
-                        checkResultImageAndCallback(image)
+                        if let data = animatedDataToRecreate(image) {
+                            image = processor.process(item: .data(data), options: options) ?? .init()
+                        }
+                        options.callbackQueue.execute { [image] in
+                            modifyImageAndCallback(image)
+                        }
                     }
                 }
             } onFailure: { error in

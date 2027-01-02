@@ -103,3 +103,22 @@ imageView.kf.setImage(
 ``KingfisherOptionsInfoItem/cacheOriginalImage`` options. This combination ensures images are scaled appropriately for 
 your UI's pixel density while also caching the original high-resolution image to avoid future downloads, providing an 
 efficient balance between image quality and resource utilization.
+
+### Showing large or many GIF images
+
+A `UIImageView` decodes all the frames of a GIF image and keeps them in memory while it shows the image. The memory 
+increases with the pixel size and the frame count. For example, a GIF image with 170 frames of 1600 x 634 pixels 
+needs about 658 MiB.
+
+To prevent a memory problem, Kingfisher downsamples the frames for a `UIImageView` when their estimated decoded size 
+at full size is more than 128 MiB. The image keeps all its frames, its duration and approximately the same size in 
+points, but it has fewer pixels. Smaller GIF images do not change.
+
+To show a large GIF image, or to show many GIF images at the same time, use ``AnimatedImageView`` (or 
+``KFAnimatedImage`` in SwiftUI). It keeps only some decoded frames in memory, and by default it decodes them at the 
+size of the view:
+
+```swift
+let imageView = AnimatedImageView()
+imageView.kf.setImage(with: gifURL)
+```

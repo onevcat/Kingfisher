@@ -2132,6 +2132,88 @@ class KingfisherManagerTests: XCTestCase {
         ))
     }
 
+    #if os(iOS) || os(tvOS) || os(visionOS)
+    // The scale of an animated image with downsampled frames is not the scale factor of the options. Processing the
+    // cached image again must not make a still image with the scale factor from it.
+    func testCacheHitWithOriginalDataKeepsDownsampledAnimatedImage() async throws {
+        let url = testURLs[0]
+        var serializer = DefaultCacheSerializer()
+        serializer.preferCacheOriginalData = true
+        let options: KingfisherOptionsInfo = [.cacheSerializer(serializer), .scaleFactor(2.0), .preloadAllAnimationData]
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(testImageGIFData as CFData, nil))
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: CGImageFrameSource(data: testImageGIFData, imageSource: source, options: nil),
+            options: KingfisherParsedOptionsInfo(options).imageCreatingOptions,
+            preloadedByteLimit: 365 * 360 * 4 * 8 / 4
+        ))
+        XCTAssertLessThan(image.scale, 2.0)
+        try await manager.cache.store(image, forKey: url.cacheKey, toDisk: false)
+
+        let result = try await manager.retrieveImage(with: url, options: options)
+
+        XCTAssertEqual(result.cacheType, .memory)
+        XCTAssertTrue(result.image === image)
+        XCTAssertEqual(result.image.kf.images?.count, 8)
+    }
+    #endif
+
+    // https://github.com/onevcat/Kingfisher/issues/1923
+    // Creating an animated image again can decode all its frames, so it runs on the processing queue. The modifier
+    // and the completion handler run on the callback queue.
+    func testCacheHitRecreatesAnimatedImageOnProcessingQueue() throws {
+        struct QueueRecordingProcessor: ImageProcessor {
+            let identifier = ""
+            let queueKey: DispatchSpecificKey<Bool>
+            let dataProcessedOnQueue = LockIsolated<[Bool]>([])
+
+            func process(item: ImageProcessItem, options: KingfisherParsedOptionsInfo) -> KFCrossPlatformImage? {
+                if case .data = item {
+                    dataProcessedOnQueue.withValue { $0.append(DispatchQueue.getSpecific(key: queueKey) == true) }
+                }
+                return DefaultImageProcessor.default.process(item: item, options: options)
+            }
+        }
+
+        let processingKey = DispatchSpecificKey<Bool>()
+        let processingQueue = DispatchQueue(label: "com.onevcat.KingfisherTests.Processing")
+        processingQueue.setSpecific(key: processingKey, value: true)
+        let callbackKey = DispatchSpecificKey<Bool>()
+        let callbackQueue = DispatchQueue(label: "com.onevcat.KingfisherTests.Callback")
+        callbackQueue.setSpecific(key: callbackKey, value: true)
+
+        let exp = expectation(description: #function)
+        let url = testURLs[0]
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            data: testImageGIFData, options: KingfisherParsedOptionsInfo(nil).imageCreatingOptions
+        ))
+        let processor = QueueRecordingProcessor(queueKey: processingKey)
+        let modifiedOnCallbackQueue = LockIsolated<[Bool]>([])
+        let modifier = AnyImageModifier { image in
+            modifiedOnCallbackQueue.withValue { $0.append(DispatchQueue.getSpecific(key: callbackKey) == true) }
+            return image
+        }
+        let options: KingfisherOptionsInfo = [
+            .processor(processor),
+            .preloadAllAnimationData,
+            .processingQueue(.dispatch(processingQueue)),
+            .callbackQueue(.dispatch(callbackQueue)),
+            .imageModifier(modifier)
+        ]
+        let manager = self.manager!
+        manager.cache.store(image, forKey: url.cacheKey, toDisk: false) { _ in
+            manager.retrieveImage(with: url, options: options) { result in
+                XCTAssertEqual(DispatchQueue.getSpecific(key: callbackKey), true)
+                XCTAssertEqual(result.value?.cacheType, .memory)
+                XCTAssertFalse(result.value?.image === image)
+                XCTAssertEqual(result.value?.image.kf.images?.count, 8)
+                XCTAssertEqual(processor.dataProcessedOnQueue.value, [true])
+                XCTAssertEqual(modifiedOnCallbackQueue.value, [true])
+                exp.fulfill()
+            }
+        }
+        waitForExpectations(timeout: 3)
+    }
+
     // A subclass can override how the cache retrieves an image. The normal flow calls these overrides.
     func testRetrieveImageInMemoryCacheSynchronouslyIgnoresCacheSubclass() async throws {
         let url = testURLs[0]
