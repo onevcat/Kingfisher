@@ -2158,37 +2158,57 @@ class KingfisherManagerTests: XCTestCase {
     #endif
 
     // https://github.com/onevcat/Kingfisher/issues/1923
-    // Creating an animated image again can decode all its frames. It must not do that on the callback queue.
+    // Creating an animated image again can decode all its frames, so it runs on the processing queue. The modifier
+    // and the completion handler run on the callback queue.
     func testCacheHitRecreatesAnimatedImageOnProcessingQueue() throws {
-        struct ThreadRecordingProcessor: ImageProcessor {
+        struct QueueRecordingProcessor: ImageProcessor {
             let identifier = ""
-            let dataProcessedOnMainThread = LockIsolated<[Bool]>([])
+            let queueKey: DispatchSpecificKey<Bool>
+            let dataProcessedOnQueue = LockIsolated<[Bool]>([])
 
             func process(item: ImageProcessItem, options: KingfisherParsedOptionsInfo) -> KFCrossPlatformImage? {
                 if case .data = item {
-                    dataProcessedOnMainThread.withValue { $0.append(Thread.isMainThread) }
+                    dataProcessedOnQueue.withValue { $0.append(DispatchQueue.getSpecific(key: queueKey) == true) }
                 }
                 return DefaultImageProcessor.default.process(item: item, options: options)
             }
         }
+
+        let processingKey = DispatchSpecificKey<Bool>()
+        let processingQueue = DispatchQueue(label: "com.onevcat.KingfisherTests.Processing")
+        processingQueue.setSpecific(key: processingKey, value: true)
+        let callbackKey = DispatchSpecificKey<Bool>()
+        let callbackQueue = DispatchQueue(label: "com.onevcat.KingfisherTests.Callback")
+        callbackQueue.setSpecific(key: callbackKey, value: true)
 
         let exp = expectation(description: #function)
         let url = testURLs[0]
         let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
             data: testImageGIFData, options: KingfisherParsedOptionsInfo(nil).imageCreatingOptions
         ))
-        let processor = ThreadRecordingProcessor()
+        let processor = QueueRecordingProcessor(queueKey: processingKey)
+        let modifiedOnCallbackQueue = LockIsolated<[Bool]>([])
+        let modifier = AnyImageModifier { image in
+            modifiedOnCallbackQueue.withValue { $0.append(DispatchQueue.getSpecific(key: callbackKey) == true) }
+            return image
+        }
+        let options: KingfisherOptionsInfo = [
+            .processor(processor),
+            .preloadAllAnimationData,
+            .processingQueue(.dispatch(processingQueue)),
+            .callbackQueue(.dispatch(callbackQueue)),
+            .imageModifier(modifier)
+        ]
         let manager = self.manager!
         manager.cache.store(image, forKey: url.cacheKey, toDisk: false) { _ in
-            DispatchQueue.main.async {
-                manager.retrieveImage(with: url, options: [.processor(processor), .preloadAllAnimationData]) { result in
-                    XCTAssertTrue(Thread.isMainThread)
-                    XCTAssertEqual(result.value?.cacheType, .memory)
-                    XCTAssertFalse(result.value?.image === image)
-                    XCTAssertEqual(result.value?.image.kf.images?.count, 8)
-                    XCTAssertEqual(processor.dataProcessedOnMainThread.value, [false])
-                    exp.fulfill()
-                }
+            manager.retrieveImage(with: url, options: options) { result in
+                XCTAssertEqual(DispatchQueue.getSpecific(key: callbackKey), true)
+                XCTAssertEqual(result.value?.cacheType, .memory)
+                XCTAssertFalse(result.value?.image === image)
+                XCTAssertEqual(result.value?.image.kf.images?.count, 8)
+                XCTAssertEqual(processor.dataProcessedOnQueue.value, [true])
+                XCTAssertEqual(modifiedOnCallbackQueue.value, [true])
+                exp.fulfill()
             }
         }
         waitForExpectations(timeout: 3)

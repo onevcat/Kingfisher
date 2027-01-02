@@ -1135,8 +1135,8 @@ public class KingfisherManager: @unchecked Sendable {
                         return
                     }
 
-                    // Processing an image, or creating an animated image again, can decode many frames. Do not do
-                    // that on the callback queue.
+                    // Processing an image, or creating an animated image again, can decode many frames. Do that
+                    // on the processing queue.
                     let processor = options.processor
                     (options.processingQueue ?? self.processingQueue).execute {
                         var image = image
