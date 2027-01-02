@@ -268,23 +268,59 @@ class ImageExtensionTests: XCTestCase {
         XCTAssertEqual(processed.size.width, 182.5, accuracy: 0.001)
     }
 
-    func testScalingAnimatedImageToOtherScaleDoesNotChange() throws {
+    // `scaled(to:)` uses the real scale of the image, also for an image with downsampled frames.
+    func testScalingDownsampledAnimatedImageUsesItsScale() throws {
         let options = ImageCreatingOptions(scale: 2.0, preloadAll: true)
-        let fullImage = try XCTUnwrap(
-            KingfisherWrapper<KFCrossPlatformImage>.animatedImage(data: testImageGIFData, options: options)
-        )
-        let downsampled = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
             source: testGIFFrameSource(), options: options, preloadedByteLimit: testGIFDecodedByteCount / 4
         ))
+        XCTAssertLessThan(image.scale, 2.0)
 
-        XCTAssertTrue(fullImage.kf.scaled(to: 2.0) === fullImage)
-        XCTAssertEqual(fullImage.kf.scaled(to: 3.0).scale, 3.0)
-        for image in [fullImage, downsampled] {
-            // The result is a still image of the first frame. Its size in points follows the new scale.
-            let scaled = image.kf.scaled(to: 3.0)
-            XCTAssertNil(scaled.kf.images)
-            XCTAssertEqual(scaled.size.width, 365.0 / 3.0, accuracy: 0.001)
+        XCTAssertTrue(image.kf.scaled(to: image.scale) === image)
+        for scale in [2.0, 3.0] as [CGFloat] {
+            let scaled = image.kf.scaled(to: scale)
+            XCTAssertFalse(scaled === image)
+            XCTAssertEqual(scaled.scale, scale)
         }
+    }
+
+    // For another scale factor, the default processor makes a still image, as for all animated images. The size in
+    // points of this image follows the scale factor.
+    func testDefaultProcessorKeepsPointSizeOfDownsampledImageForOtherScaleFactor() throws {
+        let image = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: testGIFFrameSource(),
+            options: ImageCreatingOptions(scale: 2.0, preloadAll: true),
+            preloadedByteLimit: testGIFDecodedByteCount / 4
+        ))
+        let options = KingfisherParsedOptionsInfo([.scaleFactor(3.0), .preloadAllAnimationData])
+
+        let processed = try XCTUnwrap(DefaultImageProcessor.default.process(item: .image(image), options: options))
+
+        XCTAssertNil(processed.kf.images)
+        XCTAssertEqual(processed.size.width, 365.0 / 3.0, accuracy: 0.001)
+    }
+
+    // `copyKingfisherState(to:)` copies the creating options. They must not make the target look downsampled.
+    func testCopiedStateDoesNotMarkImageAsDownsampled() throws {
+        let options = KingfisherParsedOptionsInfo([.scaleFactor(2.0), .preloadAllAnimationData])
+        let downsampled = try XCTUnwrap(KingfisherWrapper<KFCrossPlatformImage>.animatedImage(
+            source: testGIFFrameSource(),
+            options: options.imageCreatingOptions,
+            preloadedByteLimit: testGIFDecodedByteCount / 4
+        ))
+        let frames = try XCTUnwrap(downsampled.kf.images).map {
+            KFCrossPlatformImage(cgImage: try XCTUnwrap($0.cgImage), scale: 1.0, orientation: .up)
+        }
+        let target = try XCTUnwrap(KFCrossPlatformImage.animatedImage(with: frames, duration: 1.0))
+        downsampled.kf.copyKingfisherState(to: target)
+        XCTAssertEqual(downsampled.kf.scaleBeforeFrameDownsampling, 2.0)
+        XCTAssertNil(target.kf.scaleBeforeFrameDownsampling)
+        XCTAssertEqual(target.scale, 1.0)
+
+        let processed = try XCTUnwrap(DefaultImageProcessor.default.process(item: .image(target), options: options))
+
+        XCTAssertFalse(processed === target)
+        XCTAssertEqual(processed.scale, 2.0)
     }
 
     func testPreloadAllFitsThinFramesInByteLimit() throws {

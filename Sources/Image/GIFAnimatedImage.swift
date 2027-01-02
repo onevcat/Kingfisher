@@ -91,6 +91,8 @@ public class GIFAnimatedImage {
 
     let images: [KFCrossPlatformImage]
     let duration: TimeInterval
+    /// Whether the frames in `images` are smaller than the frames at full size, to fit in the byte limit.
+    let isDownsampled: Bool
     
     /// Creates the frame images from a frame source.
     ///
@@ -111,6 +113,7 @@ public class GIFAnimatedImage {
         var images = [KFCrossPlatformImage]()
         var gifDuration = 0.0
         var downsampling: (frameSize: CGSize, fullLongEdge: CGFloat)?
+        var isDownsampled = false
         
         for i in 0 ..< frameCount {
             guard var imageRef = frameSource.frame(at: i, maxSize: downsampling?.frameSize) else {
@@ -138,13 +141,16 @@ public class GIFAnimatedImage {
             var scale = options.scale
             if let fullLongEdge = downsampling?.fullLongEdge {
                 // The frame source can ignore the max size, so use the size of the frame that it returns.
-                scale *= CGFloat(max(imageRef.width, imageRef.height)) / fullLongEdge
+                let ratio = CGFloat(max(imageRef.width, imageRef.height)) / fullLongEdge
+                scale *= ratio
+                if ratio < 1 { isDownsampled = true }
             }
             images.append(KingfisherWrapper.image(cgImage: imageRef, scale: scale, refImage: nil))
             if options.onlyFirstFrame { break }
         }
         self.images = images
         self.duration = gifDuration
+        self.isDownsampled = isDownsampled
     }
 
     // The frame size that makes `frameCount` decoded frames of the size of `firstFrame` fit in `byteLimit`, with the

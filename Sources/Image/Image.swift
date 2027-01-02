@@ -44,6 +44,7 @@ nonisolated(unsafe) private let animatedImageDataKey = malloc(1)!
 nonisolated(unsafe) private let imageFrameCountKey = malloc(1)!
 nonisolated(unsafe) private let imageSourceKey = malloc(1)!
 nonisolated(unsafe) private let imageCreatingOptionsKey = malloc(1)!
+nonisolated(unsafe) private let scaleBeforeFrameDownsamplingKey = malloc(1)!
 nonisolated(unsafe) private let prefersHighDynamicRangeKey = malloc(1)!
 #if os(macOS)
 nonisolated(unsafe) private let imagesKey = malloc(1)!
@@ -140,17 +141,15 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
     }
     #endif
     
-    /// The scale that the image was created for.
+    /// The scale that the image was created for, if its frames were downsampled to limit their memory (see
+    /// ``GIFAnimatedImage``). The scale of such an image is smaller, by the ratio of the downsampling. `nil` for all
+    /// other images.
     ///
-    /// It is the same as `scale`, but not for an animated image whose frames were downsampled to limit their memory
-    /// (see ``GIFAnimatedImage``). The scale of such an image is smaller, by the ratio of the downsampling.
-    var creationScale: CGFloat {
-        #if !os(macOS)
-        if images != nil, let options = imageCreatingOptions, options.preloadAll, options.scale > 0 {
-            return options.scale
-        }
-        #endif
-        return scale
+    /// `copyKingfisherState(to:)` does not copy this value. It describes the pixels and the scale of this image, and
+    /// the target is a different image with its own pixels and scale.
+    private(set) var scaleBeforeFrameDownsampling: CGFloat? {
+        get { return getAssociatedObject(base, scaleBeforeFrameDownsamplingKey) }
+        nonmutating set { setRetainedAssociatedObject(base, scaleBeforeFrameDownsamplingKey, newValue) }
     }
 
     /// The custom frame source for the current image.
@@ -467,6 +466,9 @@ extension KingfisherWrapper where Base: KFCrossPlatformImage {
             } else {
                 let duration = options.duration <= 0.0 ? animatedImage.duration : options.duration
                 image = .animatedImage(with: animatedImage.images, duration: duration)
+                if animatedImage.isDownsampled {
+                    image?.kf.scaleBeforeFrameDownsampling = options.scale
+                }
             }
             image?.kf.animatedImageData = source.data
         } else {
